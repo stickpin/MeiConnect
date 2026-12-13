@@ -297,6 +297,12 @@ final class AppModel {
 
     // MARK: - Connecting
 
+    /// Connects the item with this id in whichever open document holds it.
+    func connectItem(id: String?) {
+        guard let id, let open = documents.first(where: { $0.document.item(withID: id) != nil }) else { return }
+        connect(NodeRef(documentID: open.id, itemID: id))
+    }
+
     func connect(_ ref: NodeRef?) {
         guard let ref, let itemID = ref.itemID, let open = document(id: ref.documentID),
               let item = open.document.item(withID: itemID) else { return }

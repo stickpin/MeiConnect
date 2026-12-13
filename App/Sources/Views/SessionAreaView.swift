@@ -51,7 +51,9 @@ struct SessionAreaView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .tunnel:
             if let run = model.sessions.tunnelRun(for: tab.id) {
-                TunnelSessionView(run: run, onClose: { model.sessions.close(tab.id) })
+                TunnelSessionView(run: run,
+                                  onStart: { model.connectItem(id: tab.itemID) },
+                                  onClose: { model.sessions.close(tab.id) })
             }
         }
     }
@@ -60,13 +62,14 @@ struct SessionAreaView: View {
 /// Status of an open Tunnel item: its ports, whether its processes run, and their output.
 struct TunnelSessionView: View {
     let run: TunnelRun
+    let onStart: () -> Void
     let onClose: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Circle()
-                    .fill(run.isRunning ? Color.green : Color.secondary)
+                    .fill(run.isReady ? Color.green : (run.isRunning ? Color.orange : Color.secondary))
                     .frame(width: 10, height: 10)
                 Text(run.itemName).font(.title3.weight(.semibold))
                 Text(statusText).foregroundStyle(.secondary)
@@ -74,7 +77,7 @@ struct TunnelSessionView: View {
                 if run.isRunning {
                     Button("Stop") { run.stop() }
                 } else {
-                    Button("Start") { run.start() }
+                    Button("Start") { onStart() }
                         .buttonStyle(.borderedProminent)
                 }
                 Button("Close") { onClose() }
@@ -115,6 +118,7 @@ struct TunnelSessionView: View {
     }
 
     private var statusText: String {
+        if run.isRunning, !run.isReady { return "Connecting…" }
         if run.isRunning {
             return run.processCount > 1 ? "Open, \(run.runningCount) of \(run.processCount) sessions running" : "Open"
         }

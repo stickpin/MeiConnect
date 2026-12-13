@@ -13,7 +13,8 @@ enum Askpass {
     static func runIfRequested() -> Int32? {
         let env = ProcessInfo.processInfo.environment
         guard env["SSH_ASKPASS"] != nil,
-              env[askpassSecretRefKey] != nil || env[askpassPassphraseRefKey] != nil else { return nil }
+              env[askpassMarkerKey] != nil || env[askpassSecretRefKey] != nil || env[askpassPassphraseRefKey] != nil
+        else { return nil }
         let prompt = CommandLine.arguments.dropFirst().joined(separator: " ")
         let lower = prompt.lowercased()
 

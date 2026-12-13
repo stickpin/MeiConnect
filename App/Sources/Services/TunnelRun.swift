@@ -11,6 +11,8 @@ final class TunnelRun {
     private(set) var runningCount = 0
     private(set) var startedAt = Date()
     private(set) var busyPorts: [Int] = []
+    /// True once every local port listens (or, with only remote forwards, after a short wait).
+    private(set) var isReady = false
 
     @ObservationIgnored private let commands: [TerminalCommand]
     @ObservationIgnored private var processes: [Process] = []
@@ -65,6 +67,7 @@ final class TunnelRun {
         }
         if runningCount > 0 {
             append("[MeiConnect] Opening \(forwards.count) tunnel(s)…\n")
+            waitUntilReady(generation: current, attempt: 0)
         }
         onStateChange?(isRunning)
     }
@@ -75,6 +78,7 @@ final class TunnelRun {
         }
         processes.removeAll()
         generation += 1
+        isReady = false
         if runningCount > 0 {
             runningCount = 0
             append("[MeiConnect] Tunnels closed.\n")
@@ -82,9 +86,26 @@ final class TunnelRun {
         }
     }
 
+    /// Polls the local ports once a second; ssh -N prints nothing when it succeeds.
+    private func waitUntilReady(generation: Int, attempt: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, generation == self.generation, self.isRunning, !self.isReady else { return }
+            let local = self.forwards.filter { $0.location != .remote }.map(\.sourcePort)
+                .filter { !self.busyPorts.contains($0) }
+            let listening = local.filter(SessionStore.isListening(port:))
+            if local.isEmpty ? attempt >= 2 : listening.count == local.count {
+                self.isReady = true
+                self.append("[MeiConnect] Tunnels are up.\n")
+            } else if attempt < 120 {
+                self.waitUntilReady(generation: generation, attempt: attempt + 1)
+            }
+        }
+    }
+
     private func ended(status: Int32, reason: Process.TerminationReason, generation: Int) {
         guard generation == self.generation else { return }
         runningCount = max(0, runningCount - 1)
+        if runningCount == 0 { isReady = false }
         if reason == .uncaughtSignal {
             append("[MeiConnect] Tunnel process stopped.\n")
         } else if status == 255 {

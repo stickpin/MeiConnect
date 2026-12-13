@@ -100,6 +100,8 @@ public enum CommandError: Error, Equatable, CustomStringConvertible {
 public let askpassSecretRefKey = "MEICONNECT_SECRET_REF"
 /// Environment key for the Keychain item holding the private key's passphrase.
 public let askpassPassphraseRefKey = "MEICONNECT_PASSPHRASE_REF"
+/// Set whenever MeiConnect points `SSH_ASKPASS` at itself, so the app binary knows to answer.
+public let askpassMarkerKey = "MEICONNECT_ASKPASS"
 
 public enum TerminalCommandBuilder {
     /// Builds the command that opens a terminal for an SSH connection.
@@ -157,6 +159,7 @@ public enum TerminalCommandBuilder {
         if let askpass = options.askpassExecutable, isTunnel || passwordRef != nil || passphraseRef != nil {
             env["SSH_ASKPASS"] = askpass
             env["SSH_ASKPASS_REQUIRE"] = "force"
+            env[askpassMarkerKey] = "1"
             if let passwordRef { env[askpassSecretRefKey] = passwordRef }
             if let passphraseRef { env[askpassPassphraseRefKey] = passphraseRef }
         }

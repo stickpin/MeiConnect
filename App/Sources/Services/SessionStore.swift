@@ -100,7 +100,7 @@ final class SessionStore {
 
     /// True when something on this Mac accepts connections on 127.0.0.1:`port`.
     /// A connect test, unlike a bind test, is not fooled by old connections in TIME_WAIT.
-    private static func isListening(port: Int) -> Bool {
+    static func isListening(port: Int) -> Bool {
         guard (1...65535).contains(port) else { return false }
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return false }
@@ -130,22 +130,28 @@ final class SessionStore {
 
     private func openTunnel(item: Item, in document: MeiDocument) throws {
         let commands = try TunnelCommandBuilder.build(item: item, in: document, options: launchOptions)
-        // Reopening a tunnel that is already open restarts it in its own tab.
-        if let existing = tabs.first(where: { $0.kind == .tunnel && $0.itemID == item.id }), let run = tunnelRuns[existing.id] {
+        // Reopening an item whose tunnels are up just shows them; a stopped one restarts
+        // with the item's current ports, so edits take effect.
+        if let existing = tabs.first(where: { $0.kind == .tunnel && $0.itemID == item.id }) {
             activeTabID = existing.id
-            if !run.isRunning { run.start() }
+            if tunnelRuns[existing.id]?.isRunning == true { return }
+            tunnelRuns[existing.id] = nil
+            startTunnel(item: item, commands: commands, tabID: existing.id)
             return
         }
         var tab = SessionTab(title: item.name, badge: "TUN", kind: .tunnel)
         tab.itemID = item.id
+        addTab(tab)
+        startTunnel(item: item, commands: commands, tabID: tab.id)
+    }
+
+    private func startTunnel(item: Item, commands: [TerminalCommand], tabID id: UUID) {
         let run = TunnelRun(itemName: item.name, forwards: item.effectiveForwards, commands: commands)
-        let id = tab.id
         run.onStateChange = { [weak self] running in
             guard let self, let index = self.tabs.firstIndex(where: { $0.id == id }) else { return }
             self.tabs[index].isRunning = running
         }
-        tunnelRuns[tab.id] = run
-        addTab(tab)
+        tunnelRuns[id] = run
         run.start()
     }
 
