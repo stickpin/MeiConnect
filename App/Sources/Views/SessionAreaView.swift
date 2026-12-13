@@ -97,7 +97,7 @@ struct TunnelSessionView: View {
                         .textSelection(.enabled)
                 }
                 TableColumn("Connect to") { forward in
-                    Text(forward.location == .remote ? "on the server" : "localhost:\(forward.sourcePort)")
+                    Text(verbatim: forward.location == .remote ? "on the server" : "localhost:\(forward.sourcePort)")
                         .textSelection(.enabled)
                 }
             }

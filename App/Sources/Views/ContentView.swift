@@ -88,13 +88,6 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            Picker("Navigation", selection: Bindable(model).navigationMode) {
-                ForEach(NavigationMode.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .help("Navigation panel: show, auto-hide or hide")
-        }
         ToolbarItemGroup(placement: .primaryAction) {
             Button { model.connect(model.selection) } label: {
                 Label("Connect", systemImage: "play.fill")
