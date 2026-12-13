@@ -5,6 +5,7 @@ struct ContentView: View {
     @Environment(AppModel.self) private var model
     @State private var peeking = false
     @State private var hideTask: Task<Void, Never>?
+    @State private var isFullScreen = false
 
     private let sidebarWidth: CGFloat = 290
 
@@ -44,6 +45,10 @@ struct ContentView: View {
         }
         .toolbar { toolbarContent }
         .toolbar(model.showToolbar ? .visible : .hidden, for: .windowToolbar)
+        // Without a toolbar, full screen gives the whole height to the tabs; macOS shows the
+        // menu bar and window buttons when the pointer reaches the top edge.
+        .ignoresSafeArea(.container, edges: !model.showToolbar && isFullScreen ? .top : [])
+        .background(WindowChrome(showToolbar: model.showToolbar, isFullScreen: $isFullScreen))
         .sheet(item: $model.editor) { request in
             EditorSheet(request: request)
                 .environment(model)
