@@ -273,6 +273,6 @@ final class AppModel {
     }
 }
 
-extension CommandError: LocalizedError {
+extension CommandError: @retroactive LocalizedError {
     public var errorDescription: String? { description }
 }

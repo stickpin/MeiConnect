@@ -1,6 +1,6 @@
 import AppKit
 import MeiConnectCore
-import SwiftTerm
+import class SwiftTerm.LocalProcessTerminalView
 import SwiftUI
 
 struct SessionAreaView: View {
