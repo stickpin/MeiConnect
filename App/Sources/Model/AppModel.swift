@@ -332,7 +332,7 @@ final class AppModel {
            let keyPath = open.document.credential(withID: open.document.effectiveSettings(for: item.id).credential)?.keyPath,
            !keyPath.trimmingCharacters(in: .whitespaces).isEmpty,
            !FileManager.default.fileExists(atPath: (keyPath as NSString).expandingTildeInPath) {
-            alertMessage = "\(item.name): the credential's private key \(keyPath) does not exist. ssh will skip it and fall back to other keys or the password."
+            alertMessage = "\(item.name): the credential's private key \(keyPath) does not exist. ssh will skip it and can only try a password."
         }
         let busy = item.type == .ssh ? SessionStore.busyLocalPorts(item.forwards ?? []) : []
         do {
