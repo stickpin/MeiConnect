@@ -58,6 +58,63 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(cmd.pathPrefix, ["/opt/homebrew/bin"])
     }
 
+    func testPortForwards() throws {
+        let item = Item(type: .ssh, name: "jmp", host: "jmp.local", forwards: [
+            PortForward(sourcePort: 45001, destination: "10.0.192.169:3389", ipProtocol: .ipv4),
+            PortForward(sourcePort: 45002, destination: "10.0.160.32:3389"),
+            PortForward(location: .remote, sourcePort: 9000, destination: "localhost:8080"),
+            PortForward(location: .dynamic, sourcePort: 1080),
+            PortForward(sourcePort: 45003, destination: "missing-port"),
+            PortForward(sourcePort: 45004, destination: "[fd00::1]:22", ipProtocol: .ipv6)
+        ])
+        let args = try TerminalCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item]), options: options).arguments
+        let joined = args.joined(separator: " ")
+        XCTAssertTrue(joined.contains("-L 127.0.0.1:45001:10.0.192.169:3389"))
+        XCTAssertTrue(joined.contains("-L 45002:10.0.160.32:3389"))
+        XCTAssertTrue(joined.contains("-R 9000:localhost:8080"))
+        XCTAssertTrue(joined.contains("-D 1080"))
+        XCTAssertTrue(joined.contains("-L [::1]:45004:[fd00::1]:22"))
+        XCTAssertFalse(joined.contains("45003"), "incomplete forwards are skipped")
+        XCTAssertEqual(args.last, "jmp.local")
+    }
+
+    func testForwardsDisableControlMaster() throws {
+        let opts = LaunchOptions(controlDirectory: "/tmp/cm")
+        let plain = Item(type: .ssh, name: "a", host: "h")
+        let withForward = Item(type: .ssh, name: "b", host: "h", forwards: [PortForward(sourcePort: 1, destination: "x:2")])
+        let doc = MeiDocument(name: "t", items: [plain, withForward])
+        XCTAssertTrue(try TerminalCommandBuilder.build(item: plain, in: doc, options: opts).arguments.contains("ControlMaster=auto"))
+        XCTAssertFalse(try TerminalCommandBuilder.build(item: withForward, in: doc, options: opts).arguments.contains("ControlMaster=auto"))
+    }
+
+    func testParsePastedForwards() {
+        let text = """
+        45001:10.0.192.169:3389
+        -L 45002:10.0.160.32:3389
+        -L127.0.0.1:45003:10.0.224.32:3389
+        -R 9000:localhost:8080
+        -D 1080
+        LocalForward 45004 172.23.16.118:3389
+        # comment
+        nonsense
+        ssh -L 45005:172.16.23.205:3389 -L 45006:[fd00::1]:22 jump
+        """
+        let result = PortForward.parse(text)
+        XCTAssertEqual(result.forwards.map(\.sourcePort), [45001, 45002, 45003, 9000, 1080, 45004, 45005, 45006])
+        XCTAssertEqual(result.forwards[2].ipProtocol, .ipv4)
+        XCTAssertEqual(result.forwards[3].location, .remote)
+        XCTAssertEqual(result.forwards[4].location, .dynamic)
+        XCTAssertEqual(result.forwards[5].destination, "172.23.16.118:3389")
+        XCTAssertEqual(result.forwards[7].destination, "[fd00::1]:22")
+        XCTAssertTrue(result.rejected.contains("nonsense"))
+    }
+
+    func testForwardsRoundTrip() throws {
+        let item = Item(type: .ssh, name: "x", host: "h", forwards: [PortForward(sourcePort: 1, destination: "a:2")])
+        let doc = MeiDocument(name: "t", items: [item])
+        XCTAssertEqual(try MeiDocument.decode(doc.encoded()), doc)
+    }
+
     func testSSMShell() throws {
         let item = Item(type: .ssh, name: "i", settings: Settings(aws: AWSSettings(profile: "p"), transport: Transport(kind: .ssm, target: "i-0abc", ssmMode: .shell)))
         let cmd = try TerminalCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item]), options: options)

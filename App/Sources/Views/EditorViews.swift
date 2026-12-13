@@ -61,6 +61,7 @@ struct ItemEditorView: View {
     let original: Item
     let isNew: Bool
     @State private var item: Item
+    @State private var pasteMessage: String?
 
     init(ref: NodeRef, original: Item, isNew: Bool) {
         self.ref = ref
@@ -134,6 +135,10 @@ struct ItemEditorView: View {
                 if item.type == .tunnel {
                     tunnelSection
                 }
+
+                if item.type == .ssh {
+                    forwardsSection
+                }
             }
             .formStyle(.grouped)
 
@@ -153,7 +158,7 @@ struct ItemEditorView: View {
             }
             .padding()
         }
-        .frame(width: 560, height: 640)
+        .frame(width: 640, height: 700)
     }
 
     private var transportChoice: Binding<TransportChoice> {
@@ -217,6 +222,95 @@ struct ItemEditorView: View {
         }
     }
 
+    private var forwards: Binding<[PortForward]> {
+        Binding(get: { item.forwards ?? [] }, set: { item.forwards = $0.isEmpty ? nil : $0 })
+    }
+
+    private var isSSMShell: Bool {
+        effectiveTransport?.kind == .ssm && (effectiveTransport?.ssmMode ?? .ssh) == .shell
+    }
+
+    private var forwardsSection: some View {
+        Section {
+            if isSSMShell {
+                Text("Tunnels need SSH. Switch SSM mode to \"SSH over SSM\" to use them.")
+                    .foregroundStyle(.secondary)
+            } else {
+                if !forwards.wrappedValue.isEmpty {
+                    HStack {
+                        Text("Location").frame(width: 92, alignment: .leading)
+                        Text("Source port").frame(width: 80, alignment: .leading)
+                        Text("Destination")
+                        Spacer()
+                        Text("IP").frame(width: 76, alignment: .leading)
+                        Spacer().frame(width: 20)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                ForEach(forwards) { $forward in
+                    HStack {
+                        Picker("Location", selection: $forward.location) {
+                            Text("Local").tag(ForwardLocation.local)
+                            Text("Remote").tag(ForwardLocation.remote)
+                            Text("SOCKS").tag(ForwardLocation.dynamic)
+                        }
+                        .labelsHidden()
+                        .frame(width: 92)
+                        TextField("Port", value: $forward.sourcePort, format: .number.grouping(.never))
+                            .labelsHidden()
+                            .frame(width: 80)
+                        TextField("Destination", text: $forward.destination.orEmpty,
+                                  prompt: Text(forward.location == .dynamic ? "any (SOCKS)" : "host:port"))
+                            .labelsHidden()
+                            .disabled(forward.location == .dynamic)
+                        Picker("IP", selection: $forward.ipProtocol) {
+                            Text("Auto").tag(ForwardIPProtocol.auto)
+                            Text("IPv4").tag(ForwardIPProtocol.ipv4)
+                            Text("IPv6").tag(ForwardIPProtocol.ipv6)
+                        }
+                        .labelsHidden()
+                        .frame(width: 76)
+                        Button {
+                            forwards.wrappedValue.removeAll { $0.id == forward.id }
+                        } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Remove")
+                    }
+                }
+                HStack {
+                    Button("Add") {
+                        let next = (forwards.wrappedValue.map(\.sourcePort).max() ?? 45000) + 1
+                        forwards.wrappedValue.append(PortForward(sourcePort: next))
+                    }
+                    Button("Add from Clipboard") { pasteForwards() }
+                        .help("Paste lines like 45001:10.0.0.5:3389, -L 45001:10.0.0.5:3389 or a whole ssh -L … command")
+                    Spacer()
+                    if let pasteMessage {
+                        Text(pasteMessage).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } header: {
+            Text("Tunnels (port forwarding)")
+        } footer: {
+            Text("Local forwards listen on this Mac and reach the destination from the server. They open with the connection and close with it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func pasteForwards() {
+        let text = NSPasteboard.general.string(forType: .string) ?? ""
+        let result = PortForward.parse(text)
+        forwards.wrappedValue += result.forwards
+        var message = "Added \(result.forwards.count)"
+        if !result.rejected.isEmpty { message += ", skipped \(result.rejected.count) unreadable line(s)" }
+        pasteMessage = message
+    }
+
     private var tunnelSection: some View {
         Section("Tunnel") {
             Picker("Kind", selection: Binding(
@@ -270,6 +364,16 @@ struct ItemEditorView: View {
     private var validationError: String? {
         if item.name.trimmingCharacters(in: .whitespaces).isEmpty { return "Name is required" }
         guard item.type.isConnection else { return nil }
+        if item.type == .ssh, !isSSMShell {
+            let list = item.forwards ?? []
+            if let bad = list.first(where: { $0.sshArguments == nil }) {
+                return "Tunnel on port \(bad.sourcePort) needs a port 1-65535 and a host:port destination"
+            }
+            let local = list.filter { $0.location != .remote }.map(\.sourcePort)
+            if let dup = local.first(where: { port in local.filter { $0 == port }.count > 1 }) {
+                return "Source port \(dup) is used twice"
+            }
+        }
         let kind = effectiveTransport?.kind ?? .direct
         if kind == .ssm {
             let target = effectiveTransport?.target ?? item.host

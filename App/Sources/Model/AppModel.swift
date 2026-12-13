@@ -304,8 +304,13 @@ final class AppModel {
             sessions.openDashboard(documentID: open.id, folder: item)
             return
         }
+        let busy = item.type == .ssh ? SessionStore.busyLocalPorts(item.forwards ?? []) : []
         do {
             try sessions.connect(item: item, in: open.document)
+            if !busy.isEmpty {
+                let ports = busy.map(String.init).joined(separator: ", ")
+                alertMessage = "\(item.name): local port \(ports) is already in use on this Mac, so that tunnel will not work. The connection was opened anyway."
+            }
         } catch {
             alertMessage = "\(item.name): \(error.localizedDescription)"
         }

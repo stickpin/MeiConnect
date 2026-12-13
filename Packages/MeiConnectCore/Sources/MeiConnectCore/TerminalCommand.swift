@@ -124,13 +124,18 @@ public enum TerminalCommandBuilder {
             args += ["-o", "ProxyCommand=" + ssmProxyCommand(aws: settings.aws, options: options)]
         }
 
+        for forward in item.forwards ?? [] {
+            if let forwardArgs = forward.sshArguments { args += forwardArgs }
+        }
         if let keyPath = nonEmpty(credential?.keyPath) {
             args += ["-i", keyPath, "-o", "IdentitiesOnly=yes"]
         }
         if let credential, credential.hasPassword, !credential.hasKey {
             args += ["-o", "PreferredAuthentications=keyboard-interactive,password"]
         }
-        if let dir = options.controlDirectory {
+        // A shared ControlMaster would keep forwards alive after the tab closes and
+        // ignore edited forwards on reconnect, so connections with forwards get their own.
+        if let dir = options.controlDirectory, (item.forwards ?? []).isEmpty {
             args += ["-o", "ControlMaster=auto", "-o", "ControlPath=\(dir)/cm-%C", "-o", "ControlPersist=60"]
         }
         let passwordRef = nonEmpty(credential?.secretRef)

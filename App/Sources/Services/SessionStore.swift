@@ -80,10 +80,34 @@ final class SessionStore {
                 "The SFTP browser is planned for milestone 4.")))
         case .tunnel:
             addTab(SessionTab(title: item.name, badge: "TUN", kind: .notice(
-                "Tunnels (SSH -L/-R/-D and both SSM port forwards) are planned for milestones 2 and 3.")))
+                "Standalone tunnel items (SSM port forwards) are planned for milestones 2 and 3. For SSH tunnels, add them in the Tunnels section of an SSH connection.")))
         case .folder:
             break
         }
+    }
+
+    /// Local and SOCKS forward ports that something on this Mac already listens on.
+    /// ssh only prints a warning for these and keeps the session open, so we tell the user.
+    static func busyLocalPorts(_ forwards: [PortForward]) -> [Int] {
+        forwards.filter { $0.location != .remote }.map(\.sourcePort).filter { !canBind(port: $0) }
+    }
+
+    private static func canBind(port: Int) -> Bool {
+        guard (1...65535).contains(port) else { return true }
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return true }
+        defer { Darwin.close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(UInt16(port).bigEndian)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let result = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        return result == 0
     }
 
     func openDashboard(documentID: String, folder: Item) {

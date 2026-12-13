@@ -50,6 +50,16 @@ struct InspectorView: View {
                         inherited: own.terminal == nil)
                 }
             }
+            if item.type == .ssh, let forwards = item.forwards, !forwards.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Tunnels").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(forwards) { forward in
+                        Text(forwardText(forward))
+                            .font(.system(size: 11, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                }
+            }
             if let notes = item.notes, !notes.isEmpty {
                 Text(notes).font(.callout).foregroundStyle(.secondary)
             }
@@ -69,6 +79,14 @@ struct InspectorView: View {
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func forwardText(_ forward: PortForward) -> String {
+        switch forward.location {
+        case .local: return "Local \(forward.sourcePort) → \(forward.destination ?? "?")"
+        case .remote: return "Remote \(forward.sourcePort) → \(forward.destination ?? "?")"
+        case .dynamic: return "SOCKS \(forward.sourcePort)"
+        }
     }
 
     @ViewBuilder

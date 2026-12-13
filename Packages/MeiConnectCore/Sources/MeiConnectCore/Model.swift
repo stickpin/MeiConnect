@@ -140,6 +140,136 @@ public struct TunnelSpec: Codable, Hashable, Sendable {
     }
 }
 
+/// Which side of an SSH connection listens for a port forward.
+public enum ForwardLocation: String, Codable, CaseIterable, Sendable {
+    /// `-L`: listen on this Mac, forward to a destination reachable from the server.
+    case local
+    /// `-R`: listen on the server, forward to a destination reachable from this Mac.
+    case remote
+    /// `-D`: a SOCKS proxy on this Mac.
+    case dynamic
+}
+
+public enum ForwardIPProtocol: String, Codable, CaseIterable, Sendable {
+    case auto, ipv4, ipv6
+}
+
+/// One port forward carried by an SSH connection, like RoyalTSX's Tunnels page.
+public struct PortForward: Codable, Hashable, Identifiable, Sendable {
+    public var id: String
+    public var location: ForwardLocation
+    public var sourcePort: Int
+    /// `host:port`, such as `10.0.192.169:3389`. Unused for dynamic forwards.
+    public var destination: String?
+    public var ipProtocol: ForwardIPProtocol
+
+    public init(id: String = Item.newID(), location: ForwardLocation = .local, sourcePort: Int,
+                destination: String? = nil, ipProtocol: ForwardIPProtocol = .auto) {
+        self.id = id
+        self.location = location
+        self.sourcePort = sourcePort
+        self.destination = destination
+        self.ipProtocol = ipProtocol
+    }
+
+    /// The `ssh` option and its value, such as `["-L", "127.0.0.1:45001:10.0.0.5:3389"]`,
+    /// or nil when the forward is incomplete.
+    public var sshArguments: [String]? {
+        guard (1...65535).contains(sourcePort) else { return nil }
+        let bind: String
+        switch ipProtocol {
+        case .auto: bind = ""
+        case .ipv4: bind = location == .remote ? "0.0.0.0:" : "127.0.0.1:"
+        case .ipv6: bind = location == .remote ? "[::]:" : "[::1]:"
+        }
+        switch location {
+        case .dynamic:
+            return ["-D", "\(bind)\(sourcePort)"]
+        case .local, .remote:
+            guard let destination = destination?.trimmingCharacters(in: .whitespaces),
+                  Self.isHostPort(destination) else { return nil }
+            return [location == .local ? "-L" : "-R", "\(bind)\(sourcePort):\(destination)"]
+        }
+    }
+
+    /// Reads forwards pasted as text, one per line, in any of these forms:
+    /// `45001:10.0.0.5:3389`, `-L 45001:10.0.0.5:3389`, `-L127.0.0.1:45001:10.0.0.5:3389`,
+    /// `-R 9000:localhost:8080`, `-D 1080`, `LocalForward 45001 10.0.0.5:3389`.
+    /// Lines that can't be read are returned in `rejected`.
+    public static func parse(_ text: String) -> (forwards: [PortForward], rejected: [String]) {
+        var forwards: [PortForward] = []
+        var rejected: [String] = []
+        // A whole `ssh -L … -L …` command line is split into one forward per option.
+        let normalized = text
+            .replacingOccurrences(of: " -L", with: "\n-L")
+            .replacingOccurrences(of: " -R", with: "\n-R")
+            .replacingOccurrences(of: " -D", with: "\n-D")
+        for raw in normalized.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") || line == "ssh" { continue }
+            if let forward = parseLine(line) { forwards.append(forward) } else { rejected.append(line) }
+        }
+        return (forwards, rejected)
+    }
+
+    private static func parseLine(_ line: String) -> PortForward? {
+        var location = ForwardLocation.local
+        var spec = line
+        let lower = line.lowercased()
+        if lower.hasPrefix("localforward ") || lower.hasPrefix("remoteforward ") {
+            location = lower.hasPrefix("local") ? .local : .remote
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard parts.count == 3 else { return nil }
+            spec = "\(parts[1]):\(parts[2])"
+        } else if lower.hasPrefix("dynamicforward ") {
+            location = .dynamic
+            spec = String(line.dropFirst("dynamicforward ".count)).trimmingCharacters(in: .whitespaces)
+        } else if line.hasPrefix("-L") || line.hasPrefix("-R") || line.hasPrefix("-D") {
+            location = line.hasPrefix("-L") ? .local : (line.hasPrefix("-R") ? .remote : .dynamic)
+            spec = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            // In a pasted command line, the destination host may follow the last option.
+            spec = spec.split(separator: " ").first.map(String.init) ?? spec
+        }
+        if location == .dynamic {
+            let parts = spec.split(separator: ":")
+            guard let last = parts.last, let port = Int(last) else { return nil }
+            let bind = parts.count > 1 ? parts.dropLast().joined(separator: ":") : ""
+            return PortForward(location: .dynamic, sourcePort: port, ipProtocol: protocolFor(bind: bind))
+        }
+        // [bind:]port:host:hostport, where host may be [ipv6].
+        var bind = ""
+        var rest = spec
+        if let first = rest.split(separator: ":", maxSplits: 1).first, Int(first) == nil {
+            // Leading bind address, possibly bracketed IPv6.
+            if rest.hasPrefix("["), let close = rest.firstIndex(of: "]") {
+                bind = String(rest[...close])
+                rest = String(rest[rest.index(after: close)...]).trimmingCharacters(in: CharacterSet(charactersIn: ":"))
+            } else {
+                bind = String(first)
+                rest = String(rest.dropFirst(first.count + 1))
+            }
+        }
+        let pieces = rest.split(separator: ":", maxSplits: 1).map(String.init)
+        guard pieces.count == 2, let port = Int(pieces[0]) else { return nil }
+        let forward = PortForward(location: location, sourcePort: port, destination: pieces[1], ipProtocol: protocolFor(bind: bind))
+        return forward.sshArguments == nil ? nil : forward
+    }
+
+    private static func protocolFor(bind: String) -> ForwardIPProtocol {
+        if bind.isEmpty || bind == "localhost" || bind == "*" { return .auto }
+        return bind.contains(":") ? .ipv6 : .ipv4
+    }
+
+    /// Accepts `host:port` and `[ipv6]:port`.
+    public static func isHostPort(_ value: String) -> Bool {
+        guard let colon = value.lastIndex(of: ":") else { return false }
+        let host = value[..<colon]
+        guard let port = Int(value[value.index(after: colon)...]), (1...65535).contains(port), !host.isEmpty else { return false }
+        if host.hasPrefix("[") { return host.hasSuffix("]") && host.count > 2 }
+        return !host.contains(":") && !host.contains(" ")
+    }
+}
+
 /// A folder or a connection.
 public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var id: String
@@ -148,18 +278,21 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var host: String?
     public var settings: Settings
     public var tunnel: TunnelSpec?
+    /// Port forwards opened with an SSH connection.
+    public var forwards: [PortForward]?
     public var notes: String?
     public var children: [Item]?
 
     public init(id: String = Item.newID(), type: ItemType, name: String, host: String? = nil,
-                settings: Settings = Settings(), tunnel: TunnelSpec? = nil, notes: String? = nil,
-                children: [Item]? = nil) {
+                settings: Settings = Settings(), tunnel: TunnelSpec? = nil, forwards: [PortForward]? = nil,
+                notes: String? = nil, children: [Item]? = nil) {
         self.id = id
         self.type = type
         self.name = name
         self.host = host
         self.settings = settings
         self.tunnel = tunnel
+        self.forwards = forwards
         self.notes = notes
         self.children = type == .folder ? (children ?? []) : children
     }
@@ -169,7 +302,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, type, name, host, settings, tunnel, notes, children
+        case id, type, name, host, settings, tunnel, forwards, notes, children
     }
 
     public init(from decoder: Decoder) throws {
@@ -180,6 +313,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         host = try c.decodeIfPresent(String.self, forKey: .host)
         settings = try c.decodeIfPresent(Settings.self, forKey: .settings) ?? Settings()
         tunnel = try c.decodeIfPresent(TunnelSpec.self, forKey: .tunnel)
+        forwards = try c.decodeIfPresent([PortForward].self, forKey: .forwards)
         notes = try c.decodeIfPresent(String.self, forKey: .notes)
         children = try c.decodeIfPresent([Item].self, forKey: .children)
         if type == .folder, children == nil { children = [] }
@@ -193,6 +327,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         try c.encodeIfPresent(host, forKey: .host)
         if !settings.isEmpty { try c.encode(settings, forKey: .settings) }
         try c.encodeIfPresent(tunnel, forKey: .tunnel)
+        if let forwards, !forwards.isEmpty { try c.encode(forwards, forKey: .forwards) }
         try c.encodeIfPresent(notes, forKey: .notes)
         try c.encodeIfPresent(children, forKey: .children)
     }
