@@ -67,7 +67,15 @@ struct ItemEditorView: View {
         self.ref = ref
         self.original = original
         self.isNew = isNew
-        _item = State(initialValue: original)
+        var start = original
+        // Early tunnel items held one forward in their own fields; edit it as a list row.
+        if start.type == .tunnel, (start.forwards ?? []).isEmpty, let legacy = start.tunnel?.legacyForward {
+            start.forwards = [legacy]
+            start.tunnel?.localPort = nil
+            start.tunnel?.remoteHost = nil
+            start.tunnel?.remotePort = nil
+        }
+        _item = State(initialValue: start)
     }
 
     private var document: MeiDocument? { model.document(id: ref.documentID)?.document }
@@ -136,7 +144,7 @@ struct ItemEditorView: View {
                     tunnelSection
                 }
 
-                if item.type == .ssh {
+                if item.type == .ssh || item.type == .tunnel {
                     forwardsSection
                 }
             }
@@ -232,7 +240,7 @@ struct ItemEditorView: View {
 
     private var forwardsSection: some View {
         Section {
-            if isSSMShell {
+            if item.type == .ssh, isSSMShell {
                 Text("Tunnels need SSH. Switch SSM mode to \"SSH over SSM\" to use them.")
                     .foregroundStyle(.secondary)
             } else {
@@ -311,31 +319,35 @@ struct ItemEditorView: View {
         pasteMessage = message
     }
 
+    private var usesSSMPortForwarding: Bool { item.tunnel?.usesSSMPortForwarding ?? false }
+
     private var tunnelSection: some View {
-        Section("Tunnel") {
-            Picker("Kind", selection: Binding(
-                get: { item.tunnel?.mode ?? .ssmPort },
+        Section {
+            Picker("Open tunnels with", selection: Binding(
+                get: { usesSSMPortForwarding ? TunnelMode.ssmRemoteHost : TunnelMode.sshLocal },
                 set: { mode in
                     var spec = item.tunnel ?? TunnelSpec(mode: mode)
                     spec.mode = mode
                     item.tunnel = spec
                 })) {
-                Text("SSH local (-L)").tag(TunnelMode.sshLocal)
-                Text("SSH remote (-R)").tag(TunnelMode.sshRemote)
-                Text("SSH dynamic SOCKS (-D)").tag(TunnelMode.sshDynamic)
-                Text("SSM port forward").tag(TunnelMode.ssmPort)
-                Text("SSM to remote host").tag(TunnelMode.ssmRemoteHost)
+                Text("SSH connection (no terminal)").tag(TunnelMode.sshLocal)
+                Text("AWS SSM port forwarding").tag(TunnelMode.ssmRemoteHost)
             }
-            TextField("Local port", text: tunnelBinding(\.localPort).asText)
-            TextField("Remote host", text: tunnelBinding(\.remoteHost).orEmpty)
-            TextField("Remote port", text: tunnelBinding(\.remotePort).asText)
             Toggle("Start automatically when needed", isOn: Binding(
                 get: { item.tunnel?.autoStart ?? false },
                 set: { value in
-                    var spec = item.tunnel ?? TunnelSpec(mode: .ssmPort)
+                    var spec = item.tunnel ?? TunnelSpec(mode: .sshLocal)
                     spec.autoStart = value
                     item.tunnel = spec
                 }))
+        } header: {
+            Text("Tunnel")
+        } footer: {
+            Text(usesSSMPortForwarding
+                 ? "Each port runs its own SSM session to the target instance (AWS-StartPortForwardingSessionToRemoteHost, or AWS-StartPortForwardingSession for localhost). Only Local forwards are possible."
+                 : "Opens one SSH connection through the transport above, with every port below, and no terminal.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -364,7 +376,13 @@ struct ItemEditorView: View {
     private var validationError: String? {
         if item.name.trimmingCharacters(in: .whitespaces).isEmpty { return "Name is required" }
         guard item.type.isConnection else { return nil }
-        if item.type == .ssh, !isSSMShell {
+        if item.type == .tunnel, (item.forwards ?? []).isEmpty {
+            return "Add at least one port to forward"
+        }
+        if item.type == .tunnel, usesSSMPortForwarding, let bad = (item.forwards ?? []).first(where: { $0.location != .local }) {
+            return "Port \(bad.sourcePort): SSM port forwarding supports Local forwards only"
+        }
+        if item.type == .tunnel || (item.type == .ssh && !isSSMShell) {
             let list = item.forwards ?? []
             if let bad = list.first(where: { $0.sshArguments == nil }) {
                 return "Tunnel on port \(bad.sourcePort) needs a port 1-65535 and a host:port destination"

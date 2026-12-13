@@ -49,6 +49,83 @@ struct SessionAreaView: View {
                     .frame(maxWidth: 420)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .tunnel:
+            if let run = model.sessions.tunnelRun(for: tab.id) {
+                TunnelSessionView(run: run, onClose: { model.sessions.close(tab.id) })
+            }
+        }
+    }
+}
+
+/// Status of an open Tunnel item: its ports, whether its processes run, and their output.
+struct TunnelSessionView: View {
+    let run: TunnelRun
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(run.isRunning ? Color.green : Color.secondary)
+                    .frame(width: 10, height: 10)
+                Text(run.itemName).font(.title3.weight(.semibold))
+                Text(statusText).foregroundStyle(.secondary)
+                Spacer()
+                if run.isRunning {
+                    Button("Stop") { run.stop() }
+                } else {
+                    Button("Start") { run.start() }
+                        .buttonStyle(.borderedProminent)
+                }
+                Button("Close") { onClose() }
+            }
+            Table(run.forwards) {
+                TableColumn("Location") { forward in
+                    Text(locationName(forward.location))
+                }
+                .width(80)
+                TableColumn("Source port") { forward in
+                    Text(String(forward.sourcePort))
+                        .foregroundStyle(run.busyPorts.contains(forward.sourcePort) ? Color.orange : Color.primary)
+                }
+                .width(90)
+                TableColumn("Destination") { forward in
+                    Text(forward.location == .dynamic ? "SOCKS proxy" : (forward.destination ?? ""))
+                        .textSelection(.enabled)
+                }
+                TableColumn("Connect to") { forward in
+                    Text(forward.location == .remote ? "on the server" : "localhost:\(forward.sourcePort)")
+                        .textSelection(.enabled)
+                }
+            }
+            .frame(minHeight: 120, maxHeight: 320)
+            Text("Output").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            ScrollView {
+                Text(run.log.isEmpty ? "No messages." : run.log)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.bottom)
+            .padding(8)
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var statusText: String {
+        if run.isRunning {
+            return run.processCount > 1 ? "Open, \(run.runningCount) of \(run.processCount) sessions running" : "Open"
+        }
+        return "Closed"
+    }
+
+    private func locationName(_ location: ForwardLocation) -> String {
+        switch location {
+        case .local: return "Local"
+        case .remote: return "Remote"
+        case .dynamic: return "SOCKS"
         }
     }
 }

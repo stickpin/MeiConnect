@@ -138,6 +138,25 @@ public struct TunnelSpec: Codable, Hashable, Sendable {
         self.remotePort = remotePort
         self.autoStart = autoStart
     }
+
+    /// True when each forward runs as its own AWS SSM port-forwarding session
+    /// instead of riding on one SSH connection.
+    public var usesSSMPortForwarding: Bool { mode == .ssmPort || mode == .ssmRemoteHost }
+
+    /// The single forward described by early tunnel items, before they held a list.
+    public var legacyForward: PortForward? {
+        guard let localPort else { return nil }
+        switch mode {
+        case .sshDynamic:
+            return PortForward(location: .dynamic, sourcePort: localPort)
+        case .sshRemote:
+            guard let remotePort else { return nil }
+            return PortForward(location: .remote, sourcePort: localPort, destination: "\(remoteHost ?? "localhost"):\(remotePort)")
+        case .sshLocal, .ssmPort, .ssmRemoteHost:
+            guard let remotePort else { return nil }
+            return PortForward(location: .local, sourcePort: localPort, destination: "\(remoteHost ?? "localhost"):\(remotePort)")
+        }
+    }
 }
 
 /// Which side of an SSH connection listens for a port forward.
@@ -179,8 +198,9 @@ public struct PortForward: Codable, Hashable, Identifiable, Sendable {
         let bind: String
         switch ipProtocol {
         case .auto: bind = ""
-        case .ipv4: bind = location == .remote ? "0.0.0.0:" : "127.0.0.1:"
-        case .ipv6: bind = location == .remote ? "[::]:" : "[::1]:"
+        // Loopback on both sides, so choosing an IP version never opens the port to a network.
+        case .ipv4: bind = "127.0.0.1:"
+        case .ipv6: bind = "[::1]:"
         }
         switch location {
         case .dynamic:
@@ -295,6 +315,13 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         self.forwards = forwards
         self.notes = notes
         self.children = type == .folder ? (children ?? []) : children
+    }
+
+    /// The forwards this item opens: its list, or the single forward of an early tunnel item.
+    public var effectiveForwards: [PortForward] {
+        if let forwards, !forwards.isEmpty { return forwards }
+        if type == .tunnel, let legacy = tunnel?.legacyForward { return [legacy] }
+        return []
     }
 
     public static func newID() -> String {

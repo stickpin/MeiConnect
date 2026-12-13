@@ -12,7 +12,8 @@ extension MeiDocument {
             Item(type: .ssh, name: "web-1 (SSM)", settings: Settings(transport: Transport(kind: .ssm, target: "i-0123456789abcdef0", ssmMode: .ssh))),
             Item(type: .ssh, name: "web-1 shell (SSM)", settings: Settings(transport: Transport(kind: .ssm, target: "i-0123456789abcdef0", ssmMode: .shell))),
             Item(type: .tunnel, name: "database tunnel", settings: Settings(transport: Transport(kind: .ssm, target: "i-0123456789abcdef0")),
-                 tunnel: TunnelSpec(mode: .ssmRemoteHost, localPort: 15432, remoteHost: "db.internal", remotePort: 5432))
+                 tunnel: TunnelSpec(mode: .ssmRemoteHost),
+                 forwards: [PortForward(sourcePort: 15432, destination: "db.internal:5432")])
         ])
         let office = Item(type: .folder, name: "Office", children: [
             Item(type: .ssh, name: "bastion", host: "bastion.example.com", settings: Settings(user: "admin")),

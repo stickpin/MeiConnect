@@ -50,7 +50,7 @@ struct InspectorView: View {
                         inherited: own.terminal == nil)
                 }
             }
-            if item.type == .ssh, let forwards = item.forwards, !forwards.isEmpty {
+            if item.type == .ssh || item.type == .tunnel, case let forwards = item.effectiveForwards, !forwards.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Tunnels").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     ForEach(forwards) { forward in
@@ -63,12 +63,14 @@ struct InspectorView: View {
             if let notes = item.notes, !notes.isEmpty {
                 Text(notes).font(.callout).foregroundStyle(.secondary)
             }
-            if item.type == .ssh, let command = try? TerminalCommandBuilder.build(item: item, in: doc, options: model.sessions.launchOptions) {
+            if let commands = runCommands(item: item, doc: doc), !commands.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Runs").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Text(command.shellLine)
-                        .font(.system(size: 11, design: .monospaced))
-                        .textSelection(.enabled)
+                    ForEach(commands, id: \.self) { command in
+                        Text(command.shellLine)
+                            .font(.system(size: 11, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
                 }
             }
             HStack {
@@ -79,6 +81,15 @@ struct InspectorView: View {
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func runCommands(item: Item, doc: MeiDocument) -> [TerminalCommand]? {
+        let options = model.sessions.launchOptions
+        switch item.type {
+        case .ssh: return (try? TerminalCommandBuilder.build(item: item, in: doc, options: options)).map { [$0] }
+        case .tunnel: return try? TunnelCommandBuilder.build(item: item, in: doc, options: options)
+        default: return nil
+        }
     }
 
     private func forwardText(_ forward: PortForward) -> String {

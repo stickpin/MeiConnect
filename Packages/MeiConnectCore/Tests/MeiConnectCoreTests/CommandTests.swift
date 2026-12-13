@@ -78,6 +78,47 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(args.last, "jmp.local")
     }
 
+    func testSSHTunnelItemRunsWithoutShell() throws {
+        let item = Item(type: .tunnel, name: "jmp", host: "35.0.0.1", tunnel: TunnelSpec(mode: .sshLocal), forwards: [
+            PortForward(sourcePort: 45001, destination: "10.0.192.169:3389"),
+            PortForward(sourcePort: 45002, destination: "10.0.160.32:3389")
+        ])
+        let commands = try TunnelCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item]), options: options)
+        XCTAssertEqual(commands.count, 1)
+        let args = commands[0].arguments
+        XCTAssertTrue(args.contains("-N"))
+        XCTAssertEqual(args.filter { $0 == "-L" }.count, 2)
+        XCTAssertEqual(commands[0].environment["SSH_ASKPASS_REQUIRE"], "force", "host-key prompts need askpass without a terminal")
+    }
+
+    func testSSMTunnelItemRunsOneSessionPerForward() throws {
+        let item = Item(type: .tunnel, name: "db", settings: Settings(aws: AWSSettings(profile: "p", region: "eu-central-1"),
+                                                                       transport: Transport(kind: .ssm, target: "i-1")),
+                        tunnel: TunnelSpec(mode: .ssmRemoteHost), forwards: [
+            PortForward(sourcePort: 15432, destination: "db.internal:5432"),
+            PortForward(sourcePort: 8080, destination: "localhost:80")
+        ])
+        let commands = try TunnelCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item]), options: options)
+        XCTAssertEqual(commands.count, 2)
+        let first = commands[0].arguments.joined(separator: " ")
+        XCTAssertTrue(first.contains("--target i-1 --document-name AWS-StartPortForwardingSessionToRemoteHost"))
+        XCTAssertTrue(first.contains("host=db.internal,portNumber=5432,localPortNumber=15432"))
+        XCTAssertTrue(first.contains("--profile p --region eu-central-1"))
+        XCTAssertTrue(commands[1].arguments.joined(separator: " ").contains("AWS-StartPortForwardingSession --parameters portNumber=80,localPortNumber=8080"))
+
+        var remote = item
+        remote.forwards = [PortForward(location: .remote, sourcePort: 9000, destination: "x:1")]
+        XCTAssertThrowsError(try TunnelCommandBuilder.build(item: remote, in: MeiDocument(name: "t", items: [remote]), options: options))
+    }
+
+    func testLegacyTunnelBecomesForward() throws {
+        let item = Item(type: .tunnel, name: "old", host: "h",
+                        tunnel: TunnelSpec(mode: .sshLocal, localPort: 15432, remoteHost: "db", remotePort: 5432))
+        XCTAssertEqual(item.effectiveForwards.first?.destination, "db:5432")
+        let args = try TunnelCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item]), options: options)[0].arguments
+        XCTAssertTrue(args.joined(separator: " ").contains("-L 15432:db:5432"))
+    }
+
     func testForwardsDisableControlMaster() throws {
         let opts = LaunchOptions(controlDirectory: "/tmp/cm")
         let plain = Item(type: .ssh, name: "a", host: "h")

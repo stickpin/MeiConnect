@@ -9,6 +9,7 @@ struct SessionTab: Identifiable, Hashable {
         case terminal
         case dashboard(documentID: String, folderID: String)
         case notice(String)
+        case tunnel
     }
 
     let id = UUID()
@@ -16,6 +17,8 @@ struct SessionTab: Identifiable, Hashable {
     var badge: String
     var kind: Kind
     var isRunning = true
+    /// The connection this tab belongs to, when it matters for reopening.
+    var itemID: String?
 }
 
 /// Open session tabs, and launching sessions in iTerm2 or the built-in terminal.
@@ -32,9 +35,13 @@ final class SessionStore {
 
     @ObservationIgnored private var terminals: [UUID: LocalProcessTerminalView] = [:]
     @ObservationIgnored private var delegates: [UUID: TerminalDelegate] = [:]
+    private var tunnelRuns: [UUID: TunnelRun] = [:]
 
     init() {
         defaultTerminal = TerminalApp(rawValue: UserDefaults.standard.string(forKey: "defaultTerminal") ?? "") ?? .iterm2
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.tunnelRuns.values.forEach { $0.stop() }
+        }
     }
 
     static var workDirectory: URL {
@@ -79,8 +86,7 @@ final class SessionStore {
             addTab(SessionTab(title: item.name, badge: "SFTP", kind: .notice(
                 "The SFTP browser is planned for milestone 4.")))
         case .tunnel:
-            addTab(SessionTab(title: item.name, badge: "TUN", kind: .notice(
-                "Standalone tunnel items (SSM port forwards) are planned for milestones 2 and 3. For SSH tunnels, add them in the Tunnels section of an SSH connection.")))
+            try openTunnel(item: item, in: document)
         case .folder:
             break
         }
@@ -89,13 +95,15 @@ final class SessionStore {
     /// Local and SOCKS forward ports that something on this Mac already listens on.
     /// ssh only prints a warning for these and keeps the session open, so we tell the user.
     static func busyLocalPorts(_ forwards: [PortForward]) -> [Int] {
-        forwards.filter { $0.location != .remote }.map(\.sourcePort).filter { !canBind(port: $0) }
+        forwards.filter { $0.location != .remote }.map(\.sourcePort).filter(isListening(port:))
     }
 
-    private static func canBind(port: Int) -> Bool {
-        guard (1...65535).contains(port) else { return true }
+    /// True when something on this Mac accepts connections on 127.0.0.1:`port`.
+    /// A connect test, unlike a bind test, is not fooled by old connections in TIME_WAIT.
+    private static func isListening(port: Int) -> Bool {
+        guard (1...65535).contains(port) else { return false }
         let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return true }
+        guard fd >= 0 else { return false }
         defer { Darwin.close(fd) }
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -104,7 +112,7 @@ final class SessionStore {
         addr.sin_addr.s_addr = inet_addr("127.0.0.1")
         let result = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
         return result == 0
@@ -118,6 +126,33 @@ final class SessionStore {
         addTab(SessionTab(title: folder.name, badge: "DIR", kind: .dashboard(documentID: documentID, folderID: folder.id)))
     }
 
+    // MARK: - Tunnels
+
+    private func openTunnel(item: Item, in document: MeiDocument) throws {
+        let commands = try TunnelCommandBuilder.build(item: item, in: document, options: launchOptions)
+        // Reopening a tunnel that is already open restarts it in its own tab.
+        if let existing = tabs.first(where: { $0.kind == .tunnel && $0.itemID == item.id }), let run = tunnelRuns[existing.id] {
+            activeTabID = existing.id
+            if !run.isRunning { run.start() }
+            return
+        }
+        var tab = SessionTab(title: item.name, badge: "TUN", kind: .tunnel)
+        tab.itemID = item.id
+        let run = TunnelRun(itemName: item.name, forwards: item.effectiveForwards, commands: commands)
+        let id = tab.id
+        run.onStateChange = { [weak self] running in
+            guard let self, let index = self.tabs.firstIndex(where: { $0.id == id }) else { return }
+            self.tabs[index].isRunning = running
+        }
+        tunnelRuns[tab.id] = run
+        addTab(tab)
+        run.start()
+    }
+
+    func tunnelRun(for id: UUID) -> TunnelRun? {
+        tunnelRuns[id]
+    }
+
     private func addTab(_ tab: SessionTab) {
         tabs.append(tab)
         activeTabID = tab.id
@@ -128,6 +163,7 @@ final class SessionStore {
             view.terminate()
         }
         delegates.removeValue(forKey: id)
+        tunnelRuns.removeValue(forKey: id)?.stop()
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs.remove(at: index)
         if activeTabID == id {

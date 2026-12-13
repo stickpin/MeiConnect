@@ -80,12 +80,18 @@ public enum CommandError: Error, Equatable, CustomStringConvertible {
     case notATerminalConnection(ItemType)
     case missingHost
     case missingSSMTarget
+    case noForwards
+    case ssmForwardMustBeLocal(Int)
+    case incompleteForward(Int)
 
     public var description: String {
         switch self {
         case .notATerminalConnection(let type): return "\(type.badge) items do not open a terminal."
         case .missingHost: return "The connection has no host."
         case .missingSSMTarget: return "The connection uses AWS SSM but has no target instance."
+        case .noForwards: return "The tunnel has no ports to forward."
+        case .ssmForwardMustBeLocal(let port): return "Port \(port): AWS SSM port forwarding only supports Local forwards."
+        case .incompleteForward(let port): return "Port \(port) needs a port 1-65535 and a host:port destination."
         }
     }
 }
@@ -98,16 +104,21 @@ public let askpassPassphraseRefKey = "MEICONNECT_PASSPHRASE_REF"
 public enum TerminalCommandBuilder {
     /// Builds the command that opens a terminal for an SSH connection.
     public static func build(item: Item, in document: MeiDocument, options: LaunchOptions = LaunchOptions()) throws -> TerminalCommand {
-        guard item.type == .ssh else { throw CommandError.notATerminalConnection(item.type) }
+        guard item.type == .ssh || item.type == .tunnel else { throw CommandError.notATerminalConnection(item.type) }
+        let isTunnel = item.type == .tunnel
         let settings = document.effectiveSettings(for: item.id)
         let credential = document.credential(withID: settings.credential)
         let transport = settings.transport ?? .direct
 
-        if transport.kind == .ssm, (transport.ssmMode ?? .ssh) == .shell {
+        if !isTunnel, transport.kind == .ssm, (transport.ssmMode ?? .ssh) == .shell {
             return try ssmShell(item: item, settings: settings, transport: transport, options: options)
         }
 
         var args: [String] = ["-o", "ServerAliveInterval=30"]
+        if isTunnel {
+            // No shell, no terminal: the connection exists only to carry the forwards.
+            args += ["-N", "-T"]
+        }
         var env: [String: String] = [:]
         let destinationHost: String
 
@@ -124,7 +135,9 @@ public enum TerminalCommandBuilder {
             args += ["-o", "ProxyCommand=" + ssmProxyCommand(aws: settings.aws, options: options)]
         }
 
-        for forward in item.forwards ?? [] {
+        let forwards = item.effectiveForwards
+        if isTunnel, forwards.isEmpty { throw CommandError.noForwards }
+        for forward in forwards {
             if let forwardArgs = forward.sshArguments { args += forwardArgs }
         }
         if let keyPath = nonEmpty(credential?.keyPath) {
@@ -135,12 +148,13 @@ public enum TerminalCommandBuilder {
         }
         // A shared ControlMaster would keep forwards alive after the tab closes and
         // ignore edited forwards on reconnect, so connections with forwards get their own.
-        if let dir = options.controlDirectory, (item.forwards ?? []).isEmpty {
+        if let dir = options.controlDirectory, forwards.isEmpty {
             args += ["-o", "ControlMaster=auto", "-o", "ControlPath=\(dir)/cm-%C", "-o", "ControlPersist=60"]
         }
         let passwordRef = nonEmpty(credential?.secretRef)
         let passphraseRef = nonEmpty(credential?.passphraseRef)
-        if let askpass = options.askpassExecutable, passwordRef != nil || passphraseRef != nil {
+        // A tunnel has no terminal, so even a host-key question must go through askpass.
+        if let askpass = options.askpassExecutable, isTunnel || passwordRef != nil || passphraseRef != nil {
             env["SSH_ASKPASS"] = askpass
             env["SSH_ASKPASS_REQUIRE"] = "force"
             if let passwordRef { env[askpassSecretRefKey] = passwordRef }
@@ -168,6 +182,48 @@ public enum TerminalCommandBuilder {
         if let profile = nonEmpty(settings.aws?.profile) { args += ["--profile", profile] }
         if let region = nonEmpty(settings.aws?.region) { args += ["--region", region] }
         return TerminalCommand(executable: options.awsPath, arguments: args, pathPrefix: options.extraPath)
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespaces), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+}
+
+public enum TunnelCommandBuilder {
+    /// The processes a tunnel item runs: one `ssh -N` carrying every forward, or one
+    /// AWS SSM port-forwarding session per forward.
+    public static func build(item: Item, in document: MeiDocument, options: LaunchOptions = LaunchOptions()) throws -> [TerminalCommand] {
+        guard item.type == .tunnel else { throw CommandError.notATerminalConnection(item.type) }
+        guard item.tunnel?.usesSSMPortForwarding == true else {
+            return [try TerminalCommandBuilder.build(item: item, in: document, options: options)]
+        }
+        let forwards = item.effectiveForwards
+        guard !forwards.isEmpty else { throw CommandError.noForwards }
+        let settings = document.effectiveSettings(for: item.id)
+        guard let target = nonEmpty(settings.transport?.target) ?? nonEmpty(item.host) else { throw CommandError.missingSSMTarget }
+        return try forwards.map { forward in
+            guard forward.location == .local else { throw CommandError.ssmForwardMustBeLocal(forward.sourcePort) }
+            guard (1...65535).contains(forward.sourcePort),
+                  let destination = nonEmpty(forward.destination), PortForward.isHostPort(destination),
+                  let colon = destination.lastIndex(of: ":") else {
+                throw CommandError.incompleteForward(forward.sourcePort)
+            }
+            var host = String(destination[..<colon])
+            if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+            let port = String(destination[destination.index(after: colon)...])
+            var args = ["ssm", "start-session", "--target", target]
+            if ["localhost", "127.0.0.1", "::1"].contains(host.lowercased()) {
+                args += ["--document-name", "AWS-StartPortForwardingSession",
+                         "--parameters", "portNumber=\(port),localPortNumber=\(forward.sourcePort)"]
+            } else {
+                args += ["--document-name", "AWS-StartPortForwardingSessionToRemoteHost",
+                         "--parameters", "host=\(host),portNumber=\(port),localPortNumber=\(forward.sourcePort)"]
+            }
+            if let profile = nonEmpty(settings.aws?.profile) { args += ["--profile", profile] }
+            if let region = nonEmpty(settings.aws?.region) { args += ["--region", region] }
+            return TerminalCommand(executable: options.awsPath, arguments: args, pathPrefix: options.extraPath)
+        }
     }
 
     private static func nonEmpty(_ value: String?) -> String? {
