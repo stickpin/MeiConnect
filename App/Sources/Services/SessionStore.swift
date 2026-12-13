@@ -156,6 +156,19 @@ final class SessionStore {
                           environment: envList, execName: nil)
     }
 
+    /// SwiftTerm reports the raw `waitpid` status; turn it into an exit code or signal.
+    static func describeExit(_ status: Int32?) -> String {
+        guard let status else { return "Session ended." }
+        let signal = status & 0x7f
+        if signal == 0 {
+            let code = (status >> 8) & 0xff
+            if code == 0 { return "Session ended." }
+            if code == 255 { return "Session ended with an SSH error (exit code 255). Check the messages above." }
+            return "Session ended (exit code \(code))."
+        }
+        return "Session ended (signal \(signal))."
+    }
+
     func terminalView(for id: UUID) -> LocalProcessTerminalView? {
         terminals[id]
     }
@@ -164,8 +177,7 @@ final class SessionStore {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[index].isRunning = false
         if let view = terminals[id] {
-            let text = "\r\n[MeiConnect] Session ended" + (exitCode.map { " (exit code \($0))" } ?? "") + ".\r\n"
-            view.feed(text: text)
+            view.feed(text: "\r\n[MeiConnect] " + Self.describeExit(exitCode) + "\r\n")
         }
     }
 }
