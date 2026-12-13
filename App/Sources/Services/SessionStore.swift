@@ -300,6 +300,7 @@ final class SessionStore {
         let view = SessionTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         view.font = terminalFont.nsFont
         view.getTerminal().setCursorStyle(.steadyBlock)
+        view.fontSmoothing = false // Thin strokes on the dark background, like RoyalTSX.
         view.nativeBackgroundColor = NSColor(calibratedWhite: 0.07, alpha: 1)
         view.nativeForegroundColor = NSColor(calibratedWhite: 0.88, alpha: 1)
         let delegate = TerminalDelegate(tabID: tab.id, store: self)
