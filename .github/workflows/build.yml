@@ -55,9 +55,10 @@ jobs:
           path: MeiConnect.zip
           retention-days: 14
 
-      - name: Upload build log on failure
+      - name: Show build errors
         if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: build.log
+        run: |
+          test -f build.log || exit 0
+          grep -n -iE "error|failed" build.log | grep -v "^.*-Werror" | head -120 || true
+          echo "----- last 80 lines -----"
+          tail -80 build.log
