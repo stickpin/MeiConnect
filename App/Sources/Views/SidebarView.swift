@@ -5,20 +5,14 @@ import SwiftUI
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @State private var filter = ""
-    @State private var searching = false
-    @FocusState private var searchFocused: Bool
 
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            if searching {
-                TextField("Search", text: $filter)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($searchFocused)
-                    .onExitCommand { toggleSearch() }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 10)
-            }
+            TextField("Search", text: $filter)
+                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
 
             List(selection: $model.selectionTag) {
                 ForEach(model.documents) { open in
@@ -39,22 +33,15 @@ struct SidebarView: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 22)
-            .environment(\.sidebarRowSize, .small)
             .contextMenu(forSelectionType: String.self) { tags in
                 itemMenu(for: tags.first.flatMap(NodeRef.init(tag:)))
             } primaryAction: { tags in
                 model.connect(tags.first.flatMap(NodeRef.init(tag:)))
             }
 
+            Divider()
             bottomBar
         }
-    }
-
-    private func toggleSearch() {
-        searching.toggle()
-        filter = ""
-        searchFocused = searching
     }
 
     private func matches(_ item: Item) -> Bool {
@@ -71,7 +58,6 @@ struct SidebarView: View {
                                isSelected: selected, isConnected: connected,
                                onDisconnect: { model.sessions.disconnect(itemID: item.id) })
             .tag(ref.tag)
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 4))
             .listRowBackground(SelectionBackground(isSelected: selected))
             .draggable(ref.tag)
             .dropDestination(for: String.self) { tags, _ in
@@ -85,7 +71,6 @@ struct SidebarView: View {
             Image(systemName: "doc.text")
             Text(open.document.name)
         }
-        .foregroundStyle(Color.primary.opacity(0.6))
         .contextMenu {
             Button("Edit Document…") { model.editor = .document(open.id) }
             Button("Credentials…") { model.editor = .credentials(open.id) }
@@ -142,10 +127,6 @@ struct SidebarView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-
-            Button { toggleSearch() } label: { Image(systemName: "magnifyingglass") }
-                .buttonStyle(.borderless)
-                .help("Search")
 
             Spacer()
 
@@ -204,17 +185,20 @@ struct ItemRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            ItemGlyph(type: item.type, filled: isConnected, glyphColor: isSelected ? .accentColor : .white)
-                .foregroundStyle(isSelected ? Color.white : Color.accentColor)
+            if item.type == .folder {
+                Image(systemName: isSelected ? "folder.fill" : "folder")
+                    .foregroundStyle(isSelected ? Color.white : Color.accentColor)
+            } else {
+                // Selected: white badge with coloured text; connected: solid coloured badge.
+                TypeBadge(text: item.type.badge, color: item.type.color,
+                          style: isSelected ? .inverted : (isConnected ? .filled : .tinted))
+            }
             Text(item.name)
                 .lineLimit(1)
-                .fontWeight(isSelected ? .semibold : .regular)
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
             Spacer(minLength: 4)
             if viaSSM {
-                Text("SSM")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
+                TypeBadge(text: "SSM", color: .purple, style: isSelected ? .inverted : .tinted)
             }
             if isConnected, let onDisconnect {
                 Button(action: onDisconnect) {
@@ -229,8 +213,11 @@ struct ItemRow: View {
 }
 
 struct TypeBadge: View {
+    enum Style { case tinted, filled, inverted }
+
     let text: String
     let color: Color
+    var style: Style = .tinted
 
     var body: some View {
         Text(text)
@@ -238,8 +225,23 @@ struct TypeBadge: View {
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
             .frame(minWidth: 28)
-            .background(color.opacity(0.22), in: RoundedRectangle(cornerRadius: 3))
-            .foregroundStyle(color)
+            .background(background, in: RoundedRectangle(cornerRadius: 3))
+            .foregroundStyle(foreground)
+    }
+
+    private var background: Color {
+        switch style {
+        case .tinted: return color.opacity(0.22)
+        case .filled: return color
+        case .inverted: return .white
+        }
+    }
+
+    private var foreground: Color {
+        switch style {
+        case .tinted, .inverted: return color
+        case .filled: return .white
+        }
     }
 }
 
