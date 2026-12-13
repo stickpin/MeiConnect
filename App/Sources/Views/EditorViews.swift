@@ -166,7 +166,7 @@ struct ItemEditorView: View {
             }
             .padding()
         }
-        .frame(width: 640, height: 700)
+        .frame(width: 760, height: 700)
     }
 
     private var transportChoice: Binding<TransportChoice> {
@@ -245,54 +245,43 @@ struct ItemEditorView: View {
                     .foregroundStyle(.secondary)
             } else {
                 if !forwards.wrappedValue.isEmpty {
-                    HStack {
-                        Text("Location").frame(width: 92, alignment: .leading)
-                        Text("Source port").frame(width: 80, alignment: .leading)
-                        Text("Destination")
-                        Spacer()
-                        Text("IP").frame(width: 76, alignment: .leading)
-                        Spacer().frame(width: 20)
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    forwardColumns(
+                        location: Text("Location"), port: Text("Source port"),
+                        destination: Text("Destination"), description: Text("Description"),
+                        ip: Text("IP"), remove: Color.clear.frame(height: 1))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 ForEach(forwards) { $forward in
-                    VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Picker("Location", selection: $forward.location) {
+                    forwardColumns(
+                        location: Picker("Location", selection: $forward.location) {
                             Text("Local").tag(ForwardLocation.local)
                             Text("Remote").tag(ForwardLocation.remote)
                             Text("SOCKS").tag(ForwardLocation.dynamic)
                         }
-                        .labelsHidden()
-                        .frame(width: 92)
-                        TextField("Port", value: $forward.sourcePort, format: .number.grouping(.never))
-                            .labelsHidden()
-                            .frame(width: 80)
-                        TextField("Destination", text: $forward.destination.orEmpty,
-                                  prompt: Text(forward.location == .dynamic ? "any (SOCKS)" : "host:port"))
-                            .labelsHidden()
-                            .disabled(forward.location == .dynamic)
-                        Picker("IP", selection: $forward.ipProtocol) {
+                        .fixedSize()
+                        .padding(.leading, Self.menuInset),
+                        port: TextField("Port", value: $forward.sourcePort, format: .number.grouping(.never)),
+                        destination: TextField("Destination", text: $forward.destination.orEmpty,
+                                               prompt: Text(forward.location == .dynamic ? "any (SOCKS)" : "host:port"))
+                            .disabled(forward.location == .dynamic),
+                        description: TextField("Description", text: $forward.description.orEmpty,
+                                               prompt: Text("Optional")),
+                        ip: Picker("IP", selection: $forward.ipProtocol) {
                             Text("Auto").tag(ForwardIPProtocol.auto)
                             Text("IPv4").tag(ForwardIPProtocol.ipv4)
                             Text("IPv6").tag(ForwardIPProtocol.ipv6)
                         }
-                        .labelsHidden()
-                        .frame(width: 76)
-                        Button {
+                        .fixedSize()
+                        .padding(.leading, Self.menuInset),
+                        remove: Button {
                             forwards.wrappedValue.removeAll { $0.id == forward.id }
                         } label: {
                             Image(systemName: "minus.circle")
                         }
                         .buttonStyle(.borderless)
-                        .help("Remove")
-                    }
-                    TextField("Description", text: $forward.description.orEmpty,
-                              prompt: Text("Description, such as what this port reaches"))
+                        .help("Remove"))
                         .labelsHidden()
-                        .font(.callout)
-                    }
                 }
                 HStack {
                     Button("Add") {
@@ -313,6 +302,22 @@ struct ItemEditorView: View {
             Text("Local forwards listen on this Mac and reach the destination from the server. They open with the connection and close with it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Pop-up menus draw their text this far inside; undone so it starts under the header.
+    private static let menuInset: CGFloat = -12
+
+    /// One line of the port list. The header and every row share these widths, so they line up.
+    private func forwardColumns(location: some View, port: some View, destination: some View,
+                                description: some View, ip: some View, remove: some View) -> some View {
+        HStack(spacing: 10) {
+            location.frame(width: 84, alignment: .leading)
+            port.frame(width: 70, alignment: .leading)
+            destination.frame(maxWidth: .infinity, alignment: .leading)
+            description.frame(maxWidth: .infinity, alignment: .leading)
+            ip.frame(width: 64, alignment: .leading)
+            remove.frame(width: 20)
         }
     }
 
