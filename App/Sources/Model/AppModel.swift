@@ -328,6 +328,12 @@ final class AppModel {
             sessions.openDashboard(documentID: open.id, folder: item)
             return
         }
+        if item.type == .ssh || item.type == .tunnel,
+           let keyPath = open.document.credential(withID: open.document.effectiveSettings(for: item.id).credential)?.keyPath,
+           !keyPath.trimmingCharacters(in: .whitespaces).isEmpty,
+           !FileManager.default.fileExists(atPath: (keyPath as NSString).expandingTildeInPath) {
+            alertMessage = "\(item.name): the credential's private key \(keyPath) does not exist. ssh will skip it and fall back to other keys or the password."
+        }
         let busy = item.type == .ssh ? SessionStore.busyLocalPorts(item.forwards ?? []) : []
         do {
             try sessions.connect(item: item, in: open.document)

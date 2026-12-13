@@ -119,6 +119,12 @@ final class CommandTests: XCTestCase {
         XCTAssertTrue(args.joined(separator: " ").contains("-L 15432:db:5432"))
     }
 
+    func testDoesNotAddKeysToAgent() throws {
+        let item = Item(type: .ssh, name: "a", host: "h")
+        let args = try TerminalCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item]), options: options).arguments
+        XCTAssertTrue(args.joined(separator: " ").contains("-o AddKeysToAgent=no"))
+    }
+
     func testForwardDescriptions() throws {
         let parsed = PortForward.parse("45001:10.0.192.169:3389  # web-1 RDP\n45002:10.0.160.32:3389")
         XCTAssertEqual(parsed.forwards.map(\.description), ["web-1 RDP", nil])

@@ -116,7 +116,9 @@ public enum TerminalCommandBuilder {
             return try ssmShell(item: item, settings: settings, transport: transport, options: options)
         }
 
-        var args: [String] = ["-o", "ServerAliveInterval=30"]
+        // Never load keys into the user's ssh-agent: piled-up agent keys make servers
+        // refuse with "Too many authentication failures" before the right key is tried.
+        var args: [String] = ["-o", "ServerAliveInterval=30", "-o", "AddKeysToAgent=no"]
         if isTunnel {
             // No shell, no terminal: the connection exists only to carry the forwards.
             args += ["-N", "-T"]
