@@ -8,6 +8,7 @@ extension UTType {
 }
 
 struct MeiConnectApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
 
     var body: some Scene {
@@ -35,7 +36,7 @@ struct MeiConnectApp: App {
                     .keyboardShortcut("i", modifiers: .command)
                 Divider()
                 Button("Close Tab") {
-                    if let id = model.sessions.activeTabID { model.sessions.close(id) }
+                    model.closeTab(model.sessions.activeTabID)
                 }
                 // ⌘W itself is handled in AppModel, ahead of File > Close.
                 .keyboardShortcut("w", modifiers: .command)

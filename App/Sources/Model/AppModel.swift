@@ -131,7 +131,7 @@ final class AppModel {
                   window.attachedSheet == nil,
                   window.identifier?.rawValue.contains("Settings") != true
             else { return event }
-            if let id = self.sessions.activeTabID { self.sessions.close(id) }
+            self.closeTab(self.sessions.activeTabID)
             return nil
         }
     }
@@ -143,6 +143,22 @@ final class AppModel {
         expandedFolders = Set(defaults.stringArray(forKey: Self.expandedFoldersKey) ?? [])
         restoreDocuments()
         installCloseTabShortcut()
+        AppDelegate.openConnectionCount = { [sessions] in sessions.openConnectionCount }
+    }
+
+    /// Closes a tab, after asking when that would end a connection.
+    func closeTab(_ id: UUID?) {
+        guard let tab = sessions.tabs.first(where: { $0.id == id }) else { return }
+        guard tab.isConnection, Confirmation.closeTab.isEnabled,
+              let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible })
+        else { return sessions.close(tab.id) }
+        guard window.attachedSheet == nil else { return }
+        let alert = Confirmation.closeTab.alert(
+            title: "Are you sure you want to close “\(tab.title)”?",
+            message: "This closes the tab and ends its connection.", action: "Close")
+        alert.beginSheetModal(for: window) { [sessions] response in
+            if Confirmation.closeTab.accepted(response, in: alert) { sessions.close(tab.id) }
+        }
     }
 
     // MARK: - Selection

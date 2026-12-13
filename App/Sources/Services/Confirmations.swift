@@ -1,0 +1,50 @@
+import AppKit
+
+/// Questions asked before something that ends connections. Each can be turned off in
+/// Settings or with "Don't ask again" in the question itself.
+enum Confirmation: String {
+    case closeTab = "confirmCloseTab"
+    case quit = "confirmQuit"
+
+    var isEnabled: Bool { UserDefaults.standard.object(forKey: rawValue) as? Bool ?? true }
+
+    func alert(title: String, message: String, action: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: "Cancel")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Don't ask again"
+        return alert
+    }
+
+    /// True when the user agreed. "Don't ask again" only counts together with agreeing.
+    func accepted(_ response: NSApplication.ModalResponse, in alert: NSAlert) -> Bool {
+        guard response == .alertFirstButtonReturn else { return false }
+        if alert.suppressionButton?.state == .on { UserDefaults.standard.set(false, forKey: rawValue) }
+        return true
+    }
+}
+
+/// Asks before quitting.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Number of open connections, set by `AppModel`.
+    static var openConnectionCount: () -> Int = { 0 }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Never hold up a logout, restart or shutdown.
+        let reason = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: kAEQuitReason)
+        guard Confirmation.quit.isEnabled, reason == nil else { return .terminateNow }
+        let count = Self.openConnectionCount()
+        let message: String
+        switch count {
+        case 0: message = "No connections are open."
+        case 1: message = "The open connection will be closed."
+        default: message = "The \(count) open connections will be closed."
+        }
+        let alert = Confirmation.quit.alert(title: "Are you sure you want to quit MeiConnect?",
+                                            message: message, action: "Quit")
+        return Confirmation.quit.accepted(alert.runModal(), in: alert) ? .terminateNow : .terminateCancel
+    }
+}

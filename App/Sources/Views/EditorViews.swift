@@ -166,7 +166,7 @@ struct ItemEditorView: View {
             }
             .padding()
         }
-        .frame(width: 760, height: 700)
+        .frame(width: 780, height: 700)
     }
 
     private var transportChoice: Binding<TransportChoice> {
@@ -246,9 +246,9 @@ struct ItemEditorView: View {
             } else {
                 if !forwards.wrappedValue.isEmpty {
                     forwardColumns(
-                        location: Text("Location"), port: Text("Source port"),
+                        location: Text("Location").padding(.leading, Self.menuInset), port: Text("Source port"),
                         destination: Text("Destination"), description: Text("Description"),
-                        ip: Text("IP"), remove: Color.clear.frame(height: 1))
+                        ip: Text("IP").padding(.leading, Self.menuInset), remove: Color.clear.frame(height: 1))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -259,8 +259,7 @@ struct ItemEditorView: View {
                             Text("Remote").tag(ForwardLocation.remote)
                             Text("SOCKS").tag(ForwardLocation.dynamic)
                         }
-                        .fixedSize()
-                        .padding(.leading, Self.menuInset),
+                        .fixedSize(),
                         port: TextField("Port", value: $forward.sourcePort, format: .number.grouping(.never)),
                         destination: TextField("Destination", text: $forward.destination.orEmpty,
                                                prompt: Text(forward.location == .dynamic ? "any (SOCKS)" : "host:port"))
@@ -272,8 +271,7 @@ struct ItemEditorView: View {
                             Text("IPv4").tag(ForwardIPProtocol.ipv4)
                             Text("IPv6").tag(ForwardIPProtocol.ipv6)
                         }
-                        .fixedSize()
-                        .padding(.leading, Self.menuInset),
+                        .fixedSize(),
                         remove: Button {
                             forwards.wrappedValue.removeAll { $0.id == forward.id }
                         } label: {
@@ -305,18 +303,18 @@ struct ItemEditorView: View {
         }
     }
 
-    /// Pop-up menus draw their text this far inside; undone so it starts under the header.
-    private static let menuInset: CGFloat = -12
+    /// Pop-up menus draw their text this far inside their frame; their headers match it.
+    private static let menuInset: CGFloat = 12
 
     /// One line of the port list. The header and every row share these widths, so they line up.
     private func forwardColumns(location: some View, port: some View, destination: some View,
                                 description: some View, ip: some View, remove: some View) -> some View {
-        HStack(spacing: 10) {
-            location.frame(width: 84, alignment: .leading)
+        HStack(spacing: 14) {
+            location.frame(width: 100, alignment: .leading)
             port.frame(width: 70, alignment: .leading)
             destination.frame(maxWidth: .infinity, alignment: .leading)
             description.frame(maxWidth: .infinity, alignment: .leading)
-            ip.frame(width: 64, alignment: .leading)
+            ip.frame(width: 80, alignment: .leading)
             remove.frame(width: 20)
         }
     }

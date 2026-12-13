@@ -5,6 +5,8 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("sshPath") private var sshPath = ""
     @AppStorage("awsPath") private var awsPath = ""
+    @AppStorage(Confirmation.closeTab.rawValue) private var confirmCloseTab = true
+    @AppStorage(Confirmation.quit.rawValue) private var confirmQuit = true
 
     var body: some View {
         @Bindable var model = model
@@ -17,6 +19,10 @@ struct SettingsView: View {
                 Picker("Navigation panel", selection: $model.navigationMode) {
                     ForEach(NavigationMode.allCases) { Text($0.label).tag($0) }
                 }
+            }
+            Section("Confirmations") {
+                Toggle("Ask before closing a tab with an open connection", isOn: $confirmCloseTab)
+                Toggle("Ask before quitting MeiConnect", isOn: $confirmQuit)
             }
             Section("Terminal") {
                 Picker("Open SSH sessions in", selection: $sessions.defaultTerminal) {
@@ -53,7 +59,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 560)
+        .frame(width: 480, height: 660)
     }
 
     /// Keeps a saved font selectable even if it was uninstalled since.

@@ -81,6 +81,9 @@ final class SessionStore {
     /// iTerm2 sessions started from MeiConnect that are still running.
     private(set) var externalSessions: [ExternalSession] = []
 
+    /// Connections that end when MeiConnect quits; iTerm2 sessions do not.
+    var openConnectionCount: Int { tabs.filter(\.isConnection).count }
+
     /// Items with a running session, here or in iTerm2.
     var connectedItemIDs: Set<String> {
         Set(tabs.filter(\.isConnection).compactMap(\.itemID) + externalSessions.map(\.itemID))

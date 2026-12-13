@@ -53,7 +53,7 @@ struct SessionAreaView: View {
             if let run = model.sessions.tunnelRun(for: tab.id) {
                 TunnelSessionView(run: run,
                                   onStart: { model.connectItem(id: tab.itemID) },
-                                  onClose: { model.sessions.close(tab.id) })
+                                  onClose: { model.closeTab(tab.id) })
             }
         }
     }
@@ -148,7 +148,7 @@ struct TabStrip: View {
                 ForEach(sessions.tabs) { tab in
                     TabButton(tab: tab, isActive: tab.id == sessions.activeTabID,
                               onSelect: { sessions.activeTabID = tab.id },
-                              onClose: { sessions.close(tab.id) })
+                              onClose: { model.closeTab(tab.id) })
                     Divider()
                 }
             }
