@@ -37,7 +37,8 @@ struct MeiConnectApp: App {
                 Button("Close Tab") {
                     if let id = model.sessions.activeTabID { model.sessions.close(id) }
                 }
-                .keyboardShortcut("w", modifiers: [.command, .shift])
+                // ⌘W itself is handled in AppModel, ahead of File > Close.
+                .keyboardShortcut("w", modifiers: .command)
             }
             // Replaces the system item so the choice is saved between launches.
             CommandGroup(replacing: .toolbar) {

@@ -118,12 +118,32 @@ final class AppModel {
     private static let openDocumentsKey = "openDocuments"
     private static let expandedFoldersKey = "expandedFolders"
 
+    @ObservationIgnored private var closeTabMonitor: Any?
+
+    /// ⌘W closes the active tab, like RoyalTSX, instead of the whole window. With no tab
+    /// open, or in Settings and sheets, ⌘W keeps its usual meaning.
+    private func installCloseTabShortcut() {
+        closeTabMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "w",
+                  let window = event.window, window.sheetParent == nil, !(window is NSPanel),
+                  window.attachedSheet == nil,
+                  window.identifier?.rawValue.contains("Settings") != true,
+                  let id = self.sessions.activeTabID
+            else { return event }
+            self.sessions.close(id)
+            return nil
+        }
+    }
+
     init() {
         let defaults = UserDefaults.standard
         navigationMode = NavigationMode(rawValue: defaults.string(forKey: "navigationMode") ?? "") ?? .shown
         appearance = AppearanceSetting(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         expandedFolders = Set(defaults.stringArray(forKey: Self.expandedFoldersKey) ?? [])
         restoreDocuments()
+        installCloseTabShortcut()
     }
 
     // MARK: - Selection
