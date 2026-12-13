@@ -92,6 +92,8 @@ public enum CommandError: Error, Equatable, CustomStringConvertible {
 
 /// Environment key the askpass helper reads to find the Keychain item.
 public let askpassSecretRefKey = "MEICONNECT_SECRET_REF"
+/// Environment key for the Keychain item holding the private key's passphrase.
+public let askpassPassphraseRefKey = "MEICONNECT_PASSPHRASE_REF"
 
 public enum TerminalCommandBuilder {
     /// Builds the command that opens a terminal for an SSH connection.
@@ -122,19 +124,22 @@ public enum TerminalCommandBuilder {
             args += ["-o", "ProxyCommand=" + ssmProxyCommand(aws: settings.aws, options: options)]
         }
 
-        if let keyPath = nonEmpty(credential?.keyPath), credential?.kind == .sshKey {
+        if let keyPath = nonEmpty(credential?.keyPath) {
             args += ["-i", keyPath, "-o", "IdentitiesOnly=yes"]
         }
-        if credential?.kind == .password {
+        if let credential, credential.hasPassword, !credential.hasKey {
             args += ["-o", "PreferredAuthentications=keyboard-interactive,password"]
         }
         if let dir = options.controlDirectory {
             args += ["-o", "ControlMaster=auto", "-o", "ControlPath=\(dir)/cm-%C", "-o", "ControlPersist=60"]
         }
-        if let askpass = options.askpassExecutable, let ref = nonEmpty(credential?.secretRef) {
+        let passwordRef = nonEmpty(credential?.secretRef)
+        let passphraseRef = nonEmpty(credential?.passphraseRef)
+        if let askpass = options.askpassExecutable, passwordRef != nil || passphraseRef != nil {
             env["SSH_ASKPASS"] = askpass
             env["SSH_ASKPASS_REQUIRE"] = "force"
-            env[askpassSecretRefKey] = ref
+            if let passwordRef { env[askpassSecretRefKey] = passwordRef }
+            if let passphraseRef { env[askpassPassphraseRefKey] = passphraseRef }
         }
         let user = nonEmpty(settings.user) ?? nonEmpty(credential?.username)
         args.append(user.map { "\($0)@\(destinationHost)" } ?? destinationHost)

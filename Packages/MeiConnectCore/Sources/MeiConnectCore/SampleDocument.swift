@@ -3,7 +3,7 @@ import Foundation
 extension MeiDocument {
     /// A starter document shown on first launch, so the window is not empty.
     public static func sample() -> MeiDocument {
-        let key = Credential(name: "Default SSH key", kind: .sshKey, keyPath: "~/.ssh/id_ed25519")
+        let key = Credential(name: "Default SSH key", keyPath: "~/.ssh/id_ed25519")
         let aws = Item(type: .folder, name: "AWS example", settings: Settings(
             aws: AWSSettings(profile: "default", region: "eu-west-1"),
             user: "ec2-user",

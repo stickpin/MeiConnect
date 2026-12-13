@@ -15,7 +15,7 @@ final class CommandTests: XCTestCase {
     }
 
     func testJumpHostAndKeyCredential() throws {
-        let key = Credential(name: "k", kind: .sshKey, username: "admin", keyPath: "~/.ssh/k", secretRef: "ref-1")
+        let key = Credential(name: "k", username: "admin", keyPath: "~/.ssh/k", passphraseRef: "ref-1")
         let item = Item(type: .ssh, name: "app", host: "10.0.0.2", settings: Settings(
             credential: key.id, transport: Transport(kind: .sshJump, jumpHost: "admin@bastion")))
         let doc = MeiDocument(name: "t", items: [item], credentials: [key])
@@ -24,7 +24,27 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(cmd.arguments[cmd.arguments.firstIndex(of: "-i")! + 1], "~/.ssh/k")
         XCTAssertEqual(cmd.arguments.last, "admin@10.0.0.2")
         XCTAssertEqual(cmd.environment["SSH_ASKPASS"], "/Apps/MeiConnect")
-        XCTAssertEqual(cmd.environment[askpassSecretRefKey], "ref-1")
+        XCTAssertEqual(cmd.environment[askpassPassphraseRefKey], "ref-1")
+        XCTAssertNil(cmd.environment[askpassSecretRefKey])
+    }
+
+    func testPasswordAndKeyTogether() throws {
+        let cred = Credential(name: "both", username: "ubuntu", secretRef: "pw", keyPath: "~/.ssh/k", passphraseRef: "pp")
+        let item = Item(type: .ssh, name: "h", host: "h.local", settings: Settings(credential: cred.id))
+        let cmd = try TerminalCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item], credentials: [cred]), options: options)
+        XCTAssertTrue(cmd.arguments.contains("-i"))
+        XCTAssertFalse(cmd.arguments.contains { $0.hasPrefix("PreferredAuthentications") }, "key must stay allowed")
+        XCTAssertEqual(cmd.environment[askpassSecretRefKey], "pw")
+        XCTAssertEqual(cmd.environment[askpassPassphraseRefKey], "pp")
+        XCTAssertEqual(cmd.arguments.last, "ubuntu@h.local")
+    }
+
+    func testPasswordOnlyPrefersPasswordAuth() throws {
+        let cred = Credential(name: "pw", username: "u", secretRef: "pw")
+        let item = Item(type: .ssh, name: "h", host: "h", settings: Settings(credential: cred.id))
+        let cmd = try TerminalCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item], credentials: [cred]), options: options)
+        XCTAssertFalse(cmd.arguments.contains("-i"))
+        XCTAssertTrue(cmd.arguments.contains("PreferredAuthentications=keyboard-interactive,password"))
     }
 
     func testSSHOverSSMUsesProxyCommandWithInheritedProfile() throws {

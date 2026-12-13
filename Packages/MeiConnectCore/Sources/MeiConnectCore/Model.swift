@@ -198,29 +198,57 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-public enum CredentialKind: String, Codable, CaseIterable, Sendable {
-    case password
-    case sshKey = "ssh-key"
-}
-
-/// A reusable login. The secret itself lives in the macOS Keychain under `secretRef`.
+/// A reusable login: a username with a password, a private key, or both
+/// (as when a server asks for a key and then a password).
+/// Secrets live in the macOS Keychain; the document stores only their Keychain names.
 public struct Credential: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String
-    public var kind: CredentialKind
     public var username: String?
-    /// Private key path for `ssh-key` credentials.
-    public var keyPath: String?
-    /// Keychain account name of the password or key passphrase, if one is stored.
+    /// Keychain account holding the password, if one is stored.
     public var secretRef: String?
+    /// Private key path, such as `~/.ssh/id_ed25519`.
+    public var keyPath: String?
+    /// Keychain account holding the private key's passphrase, if one is stored.
+    public var passphraseRef: String?
 
-    public init(id: String = Item.newID(), name: String, kind: CredentialKind, username: String? = nil,
-                keyPath: String? = nil, secretRef: String? = nil) {
+    public init(id: String = Item.newID(), name: String, username: String? = nil,
+                secretRef: String? = nil, keyPath: String? = nil, passphraseRef: String? = nil) {
         self.id = id
         self.name = name
-        self.kind = kind
         self.username = username
-        self.keyPath = keyPath
         self.secretRef = secretRef
+        self.keyPath = keyPath
+        self.passphraseRef = passphraseRef
+    }
+
+    public var hasPassword: Bool { !(secretRef ?? "").isEmpty }
+    public var hasKey: Bool { !(keyPath ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+
+    enum CodingKeys: String, CodingKey { case id, name, username, secretRef, keyPath, passphraseRef, kind }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        username = try c.decodeIfPresent(String.self, forKey: .username)
+        secretRef = try c.decodeIfPresent(String.self, forKey: .secretRef)
+        keyPath = try c.decodeIfPresent(String.self, forKey: .keyPath)
+        passphraseRef = try c.decodeIfPresent(String.self, forKey: .passphraseRef)
+        // Early files had one secret per credential and a "kind"; for "ssh-key" it was the passphrase.
+        if try c.decodeIfPresent(String.self, forKey: .kind) == "ssh-key", passphraseRef == nil {
+            passphraseRef = secretRef
+            secretRef = nil
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(username, forKey: .username)
+        try c.encodeIfPresent(secretRef, forKey: .secretRef)
+        try c.encodeIfPresent(keyPath, forKey: .keyPath)
+        try c.encodeIfPresent(passphraseRef, forKey: .passphraseRef)
     }
 }

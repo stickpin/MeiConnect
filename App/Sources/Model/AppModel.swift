@@ -147,19 +147,42 @@ final class AppModel {
 
     private func restoreDocuments() {
         let paths = UserDefaults.standard.stringArray(forKey: Self.openDocumentsKey) ?? []
+        var failed: [String] = []
         for path in paths {
             let url = URL(fileURLWithPath: path)
-            if let doc = try? MeiDocument.load(from: url) {
-                documents.append(OpenDocument(url: url, document: doc))
+            do {
+                documents.append(OpenDocument(url: url, document: try MeiDocument.load(from: url)))
+            } catch {
+                failed.append(url.lastPathComponent)
             }
         }
         if documents.isEmpty {
             let url = Self.supportDirectory.appendingPathComponent("My connections.\(MeiDocument.fileExtension)")
-            let doc = (try? MeiDocument.load(from: url)) ?? MeiDocument.sample()
-            documents.append(OpenDocument(url: url, document: doc))
-            save(doc.id)
+            if FileManager.default.fileExists(atPath: url.path) {
+                do {
+                    documents.append(OpenDocument(url: url, document: try MeiDocument.load(from: url)))
+                } catch {
+                    // Never overwrite a file we could not read: keep it as a backup first.
+                    let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+                    let backup = url.deletingPathExtension()
+                        .appendingPathExtension("unreadable-\(stamp)")
+                        .appendingPathExtension(MeiDocument.fileExtension)
+                    try? FileManager.default.moveItem(at: url, to: backup)
+                    alertMessage = "MeiConnect could not read \(url.lastPathComponent), so it was kept as \(backup.lastPathComponent) and a new document was started."
+                }
+            }
+            if documents.isEmpty {
+                let doc = MeiDocument.sample()
+                documents.append(OpenDocument(url: url, document: doc))
+                save(doc.id)
+            }
         }
-        rememberOpenDocuments()
+        if !failed.isEmpty, alertMessage == nil {
+            alertMessage = "Could not open: " + failed.joined(separator: ", ") + ". The files were left untouched."
+        }
+        // Keep unreadable files in the list so a newer build can still open them.
+        let open = documents.map(\.url.path)
+        UserDefaults.standard.set(open + paths.filter { !open.contains($0) }, forKey: Self.openDocumentsKey)
     }
 
     private func rememberOpenDocuments() {

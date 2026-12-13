@@ -364,9 +364,11 @@ struct CredentialsEditorView: View {
     @Environment(\.dismiss) private var dismiss
     let documentID: String
     @State private var selection: String?
-    @State private var draft = Credential(name: "", kind: .password)
-    @State private var secret = ""
-    @State private var hasStoredSecret = false
+    @State private var draft = Credential(name: "")
+    @State private var password = ""
+    @State private var passphrase = ""
+    @State private var hasStoredPassword = false
+    @State private var hasStoredPassphrase = false
 
     private var credentials: [Credential] { model.document(id: documentID)?.document.credentials ?? [] }
 
@@ -375,33 +377,42 @@ struct CredentialsEditorView: View {
             HSplitView {
                 List(selection: $selection) {
                     ForEach(credentials) { cred in
-                        Label(cred.name, systemImage: cred.kind == .sshKey ? "key" : "lock")
+                        Label(cred.name, systemImage: cred.hasKey ? "key" : "lock")
                             .tag(Optional(cred.id))
                     }
                 }
                 .frame(minWidth: 180, maxWidth: 220)
 
                 Form {
-                    TextField("Name", text: $draft.name)
-                    Picker("Kind", selection: $draft.kind) {
-                        Text("Password").tag(CredentialKind.password)
-                        Text("SSH key").tag(CredentialKind.sshKey)
+                    Section {
+                        TextField("Name", text: $draft.name)
+                        TextField("Username", text: $draft.username.orEmpty)
                     }
-                    TextField("Username", text: $draft.username.orEmpty)
-                    if draft.kind == .sshKey {
-                        HStack {
-                            TextField("Private key", text: $draft.keyPath.orEmpty, prompt: Text("~/.ssh/id_ed25519"))
-                            Button("Choose…") { chooseKey() }
+                    Section("Password") {
+                        SecureField("Password", text: $password,
+                                    prompt: Text(hasStoredPassword ? "stored in Keychain (type to replace)" : "optional"))
+                        if hasStoredPassword {
+                            Button("Remove stored password", role: .destructive) { removePassword() }
                         }
                     }
-                    SecureField(draft.kind == .sshKey ? "Key passphrase" : "Password", text: $secret,
-                                prompt: Text(hasStoredSecret ? "stored in Keychain (type to replace)" : "optional"))
-                    Text("Secrets are stored in your macOS Keychain, never in the document file.")
+                    Section("Private key") {
+                        HStack {
+                            TextField("Key file", text: $draft.keyPath.orEmpty, prompt: Text("optional, e.g. ~/.ssh/id_ed25519"))
+                            Button("Choose…") { chooseKey() }
+                        }
+                        SecureField("Passphrase", text: $passphrase,
+                                    prompt: Text(hasStoredPassphrase ? "stored in Keychain (type to replace)" : "optional"))
+                            .disabled(!draft.hasKey)
+                        if hasStoredPassphrase {
+                            Button("Remove stored passphrase", role: .destructive) { removePassphrase() }
+                        }
+                    }
+                    Text("Use a password, a private key, or both: SSH tries the key first and then the password, so servers that require both also work. Secrets are stored in your macOS Keychain, never in the document file.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 .formStyle(.grouped)
-                .frame(minWidth: 340)
+                .frame(minWidth: 380)
             }
             HStack {
                 Button("New") { startNew() }
@@ -415,16 +426,18 @@ struct CredentialsEditorView: View {
             }
             .padding()
         }
-        .frame(width: 640, height: 420)
+        .frame(width: 700, height: 520)
         .onChange(of: selection) { _, id in load(id) }
         .onAppear { selection = credentials.first?.id; load(selection) }
     }
 
     private func load(_ id: String?) {
-        secret = ""
+        password = ""
+        passphrase = ""
         if let id, let cred = credentials.first(where: { $0.id == id }) {
             draft = cred
-            hasStoredSecret = cred.secretRef.map(Keychain.exists(account:)) ?? false
+            hasStoredPassword = cred.secretRef.map(Keychain.exists(account:)) ?? false
+            hasStoredPassphrase = cred.passphraseRef.map(Keychain.exists(account:)) ?? false
         } else {
             startNew()
         }
@@ -432,23 +445,36 @@ struct CredentialsEditorView: View {
 
     private func startNew() {
         selection = nil
-        draft = Credential(name: "", kind: .password)
-        secret = ""
-        hasStoredSecret = false
+        draft = Credential(name: "")
+        password = ""
+        passphrase = ""
+        hasStoredPassword = false
+        hasStoredPassphrase = false
     }
 
     private func saveDraft() {
         var cred = draft
-        if !secret.isEmpty {
-            let ref = cred.secretRef ?? "cred-\(cred.id)"
-            do {
-                try Keychain.save(secret, account: ref)
+        do {
+            if !password.isEmpty {
+                let ref = cred.secretRef ?? "cred-\(cred.id)"
+                try Keychain.save(password, account: ref)
                 cred.secretRef = ref
-            } catch {
-                model.alertMessage = "Could not save to the Keychain: \(error.localizedDescription)"
-                return
             }
+            if !passphrase.isEmpty, cred.hasKey {
+                let ref = cred.passphraseRef ?? "cred-\(cred.id)-passphrase"
+                try Keychain.save(passphrase, account: ref)
+                cred.passphraseRef = ref
+            }
+        } catch {
+            model.alertMessage = "Could not save to the Keychain: \(error.localizedDescription)"
+            return
         }
+        store(cred)
+        selection = cred.id
+        load(cred.id)
+    }
+
+    private func store(_ cred: Credential) {
         model.mutate(documentID) { doc in
             if let index = doc.credentials.firstIndex(where: { $0.id == cred.id }) {
                 doc.credentials[index] = cred
@@ -456,13 +482,28 @@ struct CredentialsEditorView: View {
                 doc.credentials.append(cred)
             }
         }
-        selection = cred.id
-        load(cred.id)
+    }
+
+    private func removePassword() {
+        guard let ref = draft.secretRef else { return }
+        Keychain.delete(account: ref)
+        draft.secretRef = nil
+        hasStoredPassword = false
+        if credentials.contains(where: { $0.id == draft.id }) { store(draft) }
+    }
+
+    private func removePassphrase() {
+        guard let ref = draft.passphraseRef else { return }
+        Keychain.delete(account: ref)
+        draft.passphraseRef = nil
+        hasStoredPassphrase = false
+        if credentials.contains(where: { $0.id == draft.id }) { store(draft) }
     }
 
     private func deleteSelected() {
         guard let id = selection, let cred = credentials.first(where: { $0.id == id }) else { return }
         if let ref = cred.secretRef { Keychain.delete(account: ref) }
+        if let ref = cred.passphraseRef { Keychain.delete(account: ref) }
         model.mutate(documentID) { $0.credentials.removeAll { $0.id == id } }
         startNew()
     }

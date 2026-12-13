@@ -74,6 +74,15 @@ final class DocumentTests: XCTestCase {
         XCTAssertNotNil(doc.item(withID: childID))
     }
 
+    func testOldKeyCredentialMovesSecretToPassphrase() throws {
+        let json = #"{"format":"meiconnect/1","name":"x","items":[],"credentials":[{"id":"c","name":"k","kind":"ssh-key","keyPath":"~/.ssh/k","secretRef":"s"}]}"#
+        let cred = try MeiDocument.decode(json.data(using: .utf8)!).credentials[0]
+        XCTAssertEqual(cred.passphraseRef, "s")
+        XCTAssertNil(cred.secretRef)
+        let old = #"{"format":"meiconnect/1","name":"x","items":[],"credentials":[{"id":"c","name":"p","kind":"password","secretRef":"s"}]}"#
+        XCTAssertEqual(try MeiDocument.decode(old.data(using: .utf8)!).credentials[0].secretRef, "s")
+    }
+
     func testSampleDocumentIsValid() throws {
         let sample = MeiDocument.sample()
         XCTAssertFalse(sample.allConnections.isEmpty)

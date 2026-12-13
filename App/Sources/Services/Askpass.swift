@@ -12,16 +12,19 @@ enum Askpass {
     /// Returns an exit code when this process was started as an askpass helper, nil otherwise.
     static func runIfRequested() -> Int32? {
         let env = ProcessInfo.processInfo.environment
-        guard env["SSH_ASKPASS"] != nil, env[askpassSecretRefKey] != nil else { return nil }
+        guard env["SSH_ASKPASS"] != nil,
+              env[askpassSecretRefKey] != nil || env[askpassPassphraseRefKey] != nil else { return nil }
         let prompt = CommandLine.arguments.dropFirst().joined(separator: " ")
         let lower = prompt.lowercased()
 
         if lower.contains("yes/no") || lower.contains("fingerprint") {
             return answer(confirm(prompt))
         }
-        if lower.contains("password") || lower.contains("passphrase"),
-           let ref = env[askpassSecretRefKey], !ref.isEmpty,
-           let secret = try? Keychain.read(account: ref) {
+        // Only OpenSSH itself asks "Enter passphrase for key …"; prompts the server sends
+        // start with "(user@host)", so a server can never be handed the key passphrase.
+        let ref = prompt.hasPrefix("Enter passphrase for") ? env[askpassPassphraseRefKey]
+            : (lower.contains("password") ? env[askpassSecretRefKey] : nil)
+        if let ref, !ref.isEmpty, let secret = try? Keychain.read(account: ref) {
             return answer(secret)
         }
         // No stored secret (or an unexpected prompt such as a one-time code): ask the user.
