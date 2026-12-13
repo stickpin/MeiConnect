@@ -98,24 +98,39 @@ final class SessionStore {
         forwards.filter { $0.location != .remote }.map(\.sourcePort).filter(isListening(port:))
     }
 
-    /// True when something on this Mac accepts connections on 127.0.0.1:`port`.
+    /// True when something on this Mac accepts connections on 127.0.0.1 or [::1] at `port`.
     /// A connect test, unlike a bind test, is not fooled by old connections in TIME_WAIT.
     static func isListening(port: Int) -> Bool {
         guard (1...65535).contains(port) else { return false }
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        return connects(family: AF_INET, port: port) || connects(family: AF_INET6, port: port)
+    }
+
+    private static func connects(family: Int32, port: Int) -> Bool {
+        let fd = socket(family, SOCK_STREAM, 0)
         guard fd >= 0 else { return false }
         defer { Darwin.close(fd) }
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = in_port_t(UInt16(port).bigEndian)
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let result = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        if family == AF_INET {
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = in_port_t(UInt16(port).bigEndian)
+            addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+            return withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+                }
             }
         }
-        return result == 0
+        var addr = sockaddr_in6()
+        addr.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        addr.sin6_family = sa_family_t(AF_INET6)
+        addr.sin6_port = in_port_t(UInt16(port).bigEndian)
+        addr.sin6_addr = in6addr_loopback
+        return withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) == 0
+            }
+        }
     }
 
     func openDashboard(documentID: String, folder: Item) {
