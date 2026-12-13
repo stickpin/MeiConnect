@@ -144,44 +144,54 @@ struct TabStrip: View {
     var body: some View {
         let sessions = model.sessions
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 ForEach(sessions.tabs) { tab in
-                    let active = tab.id == sessions.activeTabID
-                    HStack(spacing: 6) {
-                        TypeBadge(text: tab.badge, color: badgeColor(tab.badge))
-                        Text(tab.title)
-                            .fontWeight(active ? .semibold : .regular)
-                            .foregroundStyle(tab.isRunning ? .primary : .secondary)
-                        Button {
-                            sessions.close(tab.id)
-                        } label: {
-                            Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Close tab")
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
-                    .background(active ? Color(nsColor: .controlBackgroundColor) : Color.clear,
-                                in: UnevenRoundedRectangle(topLeadingRadius: 7, topTrailingRadius: 7))
-                    .contentShape(Rectangle())
-                    .onTapGesture { sessions.activeTabID = tab.id }
+                    TabButton(tab: tab, isActive: tab.id == sessions.activeTabID,
+                              onSelect: { sessions.activeTabID = tab.id },
+                              onClose: { sessions.close(tab.id) })
+                    Divider()
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 4)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(height: 26)
+        .background(Color(nsColor: .underPageBackgroundColor))
     }
+}
 
-    private func badgeColor(_ badge: String) -> Color {
-        switch badge {
-        case "SSH": return .green
-        case "RDP": return .blue
-        case "SFTP": return .orange
-        case "TUN": return .pink
-        default: return .purple
+/// One tab: close button, icon and title. Only the active one is bright.
+private struct TabButton: View {
+    let tab: SessionTab
+    let isActive: Bool
+    let onSelect: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 14, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Close tab")
+            // Outlined once its session has ended, like a disconnected item in the panel.
+            ItemGlyph(type: tab.type, filled: tab.isRunning, glyphColor: Color(nsColor: .windowBackgroundColor))
+            Text(tab.title)
+                .lineLimit(1)
+                .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                // The bold width is reserved, so tabs do not move when the selection changes.
+                .fontWeight(isActive ? .semibold : .regular)
+                .background(Text(tab.title).fontWeight(.semibold).lineLimit(1).fixedSize().hidden())
         }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .padding(.leading, 7)
+        .padding(.trailing, 10)
+        .frame(maxHeight: .infinity)
+        .background(isActive ? Color(nsColor: .windowBackgroundColor) : Color.clear)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
     }
 }
 

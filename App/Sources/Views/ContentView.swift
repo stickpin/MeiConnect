@@ -16,22 +16,26 @@ struct ContentView: View {
                 SidebarView()
                     .frame(width: sidebarWidth)
                 Divider()
-            case .autoHide:
-                edgeStrip
-            case .hidden:
+            case .autoHide, .hidden:
                 EmptyView()
             }
             SessionAreaView()
         }
         .overlay(alignment: .leading) {
+            if model.navigationMode == .autoHide { edgeStrip }
+        }
+        .overlay(alignment: .leading) {
             if model.navigationMode == .autoHide, peeking {
                 SidebarView()
                     .frame(width: sidebarWidth)
-                    .background(.regularMaterial)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
-                    .shadow(color: .black.opacity(0.35), radius: 18, x: 6)
-                    .padding(6)
+                    .padding(.leading, PanelShape.pointerWidth)
+                    .background(Color(nsColor: .windowBackgroundColor).opacity(0.75), in: PanelShape())
+                    .background(.ultraThickMaterial, in: PanelShape())
+                    .clipShape(PanelShape())
+                    .overlay(PanelShape().strokeBorder(Color.primary.opacity(0.22)))
+                    .shadow(color: .black.opacity(0.4), radius: 16, x: 4)
+                    .padding(.vertical, 10)
+                    .padding(.leading, 2)
                     .onHover { inside in inside ? cancelHide() : scheduleHide() }
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
@@ -59,10 +63,9 @@ struct ContentView: View {
         .onChange(of: model.navigationMode) { _, _ in peeking = false }
     }
 
-    /// A thin strip on the left edge that opens the panel when the pointer touches it.
+    /// An invisible strip on the left edge that opens the panel when the pointer touches it.
     private var edgeStrip: some View {
-        Rectangle()
-            .fill(Color.accentColor.opacity(0.25))
+        Color.clear
             .frame(width: 5)
             .contentShape(Rectangle())
             .onHover { inside in
@@ -71,7 +74,6 @@ struct ContentView: View {
                     peeking = true
                 }
             }
-            .help("Show navigation")
     }
 
     private func scheduleHide() {

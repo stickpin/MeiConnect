@@ -6,12 +6,14 @@ public enum ITerm2 {
 
     /// A small shell script that deletes itself and then runs the command.
     /// It holds no secrets: passwords are fetched by the askpass helper from the Keychain.
-    public static func launcherScript(for command: TerminalCommand, title: String) -> String {
+    /// With `pidFile`, it first writes its process id there; `exec` keeps that id for the command.
+    public static func launcherScript(for command: TerminalCommand, title: String, pidFile: String? = nil) -> String {
         """
         #!/bin/sh
         # MeiConnect session launcher: \(title.replacingOccurrences(of: "\n", with: " "))
         rm -f -- "$0"
         printf '\\033]0;%s\\007' \(ShellQuote.quote(title))
+        \(pidFile.map { "echo $$ > \(ShellQuote.quote($0))" } ?? ":")
         exec \(command.shellLine)
 
         """

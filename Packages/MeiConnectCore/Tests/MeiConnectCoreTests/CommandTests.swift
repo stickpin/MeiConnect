@@ -208,5 +208,26 @@ final class CommandTests: XCTestCase {
         let launcher = ITerm2.launcherScript(for: TerminalCommand(executable: "/usr/bin/ssh", arguments: ["h"]), title: "web")
         XCTAssertTrue(launcher.hasPrefix("#!/bin/sh"))
         XCTAssertTrue(launcher.contains("exec /usr/bin/ssh h"))
+        XCTAssertFalse(launcher.contains("$$"))
+    }
+
+    func testLauncherPidFileHoldsTheCommandsProcessID() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pidFile = dir.appendingPathComponent("a b.pid"), out = dir.appendingPathComponent("out")
+        let script = dir.appendingPathComponent("run.sh")
+        let command = TerminalCommand(executable: "/bin/sh", arguments: ["-c", "echo $$ > '\(out.path)'"])
+        try ITerm2.launcherScript(for: command, title: "web", pidFile: pidFile.path)
+            .write(to: script, atomically: true, encoding: .utf8)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [script.path]
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        let pid = try String(contentsOf: pidFile, encoding: .utf8)
+        XCTAssertEqual(pid, try String(contentsOf: out, encoding: .utf8))
+        XCTAssertEqual(Int32(pid.trimmingCharacters(in: .whitespacesAndNewlines)), process.processIdentifier)
     }
 }

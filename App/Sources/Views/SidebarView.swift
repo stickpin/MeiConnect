@@ -5,14 +5,20 @@ import SwiftUI
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @State private var filter = ""
+    @State private var searching = false
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            TextField("Search", text: $filter)
-                .textFieldStyle(.roundedBorder)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+            if searching {
+                TextField("Search", text: $filter)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($searchFocused)
+                    .onExitCommand { toggleSearch() }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 10)
+            }
 
             List(selection: $model.selectionTag) {
                 ForEach(model.documents) { open in
@@ -30,27 +36,25 @@ struct SidebarView: View {
                         documentHeader(open)
                     }
                 }
-
-                if !model.sessions.externalSessions.isEmpty {
-                    Section("Opened in iTerm2") {
-                        ForEach(Array(model.sessions.externalSessions.enumerated()), id: \.offset) { _, title in
-                            Label(title, systemImage: "terminal")
-                                .foregroundStyle(.secondary)
-                                .selectionDisabled()
-                        }
-                    }
-                }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 22)
+            .environment(\.sidebarRowSize, .small)
             .contextMenu(forSelectionType: String.self) { tags in
                 itemMenu(for: tags.first.flatMap(NodeRef.init(tag:)))
             } primaryAction: { tags in
                 model.connect(tags.first.flatMap(NodeRef.init(tag:)))
             }
 
-            Divider()
             bottomBar
         }
+    }
+
+    private func toggleSearch() {
+        searching.toggle()
+        filter = ""
+        searchFocused = searching
     }
 
     private func matches(_ item: Item) -> Bool {
@@ -61,8 +65,14 @@ struct SidebarView: View {
     private func row(_ item: Item, documentID: String) -> AnyView {
         let ref = NodeRef(documentID: documentID, itemID: item.id)
         let settings = model.document(id: documentID)?.document.effectiveSettings(for: item.id)
-        return AnyView(ItemRow(item: item, viaSSM: item.type.isConnection && settings?.transport?.kind == .ssm)
+        let selected = model.selectionTag == ref.tag
+        let connected = model.sessions.connectedItemIDs.contains(item.id)
+        return AnyView(ItemRow(item: item, viaSSM: item.type.isConnection && settings?.transport?.kind == .ssm,
+                               isSelected: selected, isConnected: connected,
+                               onDisconnect: { model.sessions.disconnect(itemID: item.id) })
             .tag(ref.tag)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 4))
+            .listRowBackground(SelectionBackground(isSelected: selected))
             .draggable(ref.tag)
             .dropDestination(for: String.self) { tags, _ in
                 tags.forEach { model.move($0, onto: ref) }
@@ -75,6 +85,7 @@ struct SidebarView: View {
             Image(systemName: "doc.text")
             Text(open.document.name)
         }
+        .foregroundStyle(Color.primary.opacity(0.6))
         .contextMenu {
             Button("Edit Document…") { model.editor = .document(open.id) }
             Button("Credentials…") { model.editor = .credentials(open.id) }
@@ -93,6 +104,9 @@ struct SidebarView: View {
     private func itemMenu(for ref: NodeRef?) -> some View {
         if let ref {
             Button("Connect") { model.connect(ref) }
+            if let itemID = ref.itemID, model.sessions.connectedItemIDs.contains(itemID) {
+                Button("Disconnect") { model.sessions.disconnect(itemID: itemID) }
+            }
             Button("Edit…") { model.beginEdit(ref) }
             Button("Duplicate") { model.duplicate(ref) }
             Menu("New") { NewItemMenu(ref: ref) }
@@ -128,6 +142,10 @@ struct SidebarView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+
+            Button { toggleSearch() } label: { Image(systemName: "magnifyingglass") }
+                .buttonStyle(.borderless)
+                .help("Search")
 
             Spacer()
 
@@ -166,23 +184,45 @@ struct TreeRows: View {
     }
 }
 
+/// The selected row is always solid blue, also while a terminal has the keyboard.
+struct SelectionBackground: View {
+    let isSelected: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(isSelected ? Color.accentColor : Color.clear)
+            .padding(.horizontal, 10)
+    }
+}
+
 struct ItemRow: View {
     let item: Item
     let viaSSM: Bool
+    var isSelected = false
+    var isConnected = false
+    var onDisconnect: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 6) {
-            if item.type == .folder {
-                Image(systemName: "folder")
-                    .foregroundStyle(Color.accentColor)
-            } else {
-                TypeBadge(text: item.type.badge, color: item.type.color)
-            }
+            ItemGlyph(type: item.type, filled: isConnected, glyphColor: isSelected ? .accentColor : .white)
+                .foregroundStyle(isSelected ? Color.white : Color.accentColor)
             Text(item.name)
                 .lineLimit(1)
+                .fontWeight(isSelected ? .semibold : .regular)
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
             Spacer(minLength: 4)
             if viaSSM {
-                TypeBadge(text: "SSM", color: .purple)
+                Text("SSM")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
+            }
+            if isConnected, let onDisconnect {
+                Button(action: onDisconnect) {
+                    Image(systemName: "eject.fill").font(.system(size: 10))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                .help("Disconnect")
             }
         }
     }

@@ -14,11 +14,63 @@ struct SessionTab: Identifiable, Hashable {
 
     let id = UUID()
     var title: String
-    var badge: String
+    var type: ItemType
     var kind: Kind
     var isRunning = true
-    /// The connection this tab belongs to, when it matters for reopening.
+    /// The connection this tab belongs to, for reopening and the connected mark in the panel.
     var itemID: String?
+
+    /// True while the tab has a live session (not a folder page or a notice).
+    var isConnection: Bool { isRunning && (kind == .terminal || kind == .tunnel) }
+}
+
+/// A session running in iTerm2. Its launcher script writes its process id to a file and then
+/// becomes ssh, so the id stays valid until the session ends.
+final class ExternalSession {
+    let itemID: String
+    private let pidFile: URL
+    private var pid: pid_t?
+    private var source: DispatchSourceProcess?
+
+    init(itemID: String, pidFile: URL) {
+        self.itemID = itemID
+        self.pidFile = pidFile
+    }
+
+    /// Calls `onEnd` on the main queue once the session has ended, or never started.
+    func watch(attemptsLeft: Int = 75, onEnd: @escaping () -> Void) {
+        guard let text = try? String(contentsOf: pidFile, encoding: .utf8),
+              let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else {
+            guard attemptsLeft > 0 else { return onEnd() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                self.watch(attemptsLeft: attemptsLeft - 1, onEnd: onEnd)
+            }
+            return
+        }
+        try? FileManager.default.removeItem(at: pidFile)
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        source.setEventHandler { [weak self] in
+            self?.pid = nil
+            self?.source?.cancel()
+            self?.source = nil
+            onEnd()
+        }
+        self.pid = pid
+        self.source = source
+        source.resume()
+        // It may have ended before the watch began.
+        if kill(pid, 0) != 0, errno == ESRCH {
+            self.pid = nil
+            source.cancel()
+            self.source = nil
+            onEnd()
+        }
+    }
+
+    /// `pid` is cleared the moment the process ends, so this never signals another program.
+    func stop() {
+        if let pid { kill(pid, SIGHUP) }
+    }
 }
 
 /// Open session tabs, and launching sessions in iTerm2 or the built-in terminal.
@@ -26,8 +78,13 @@ struct SessionTab: Identifiable, Hashable {
 final class SessionStore {
     var tabs: [SessionTab] = []
     var activeTabID: UUID?
-    /// iTerm2 sessions started from MeiConnect, newest first, shown in the sidebar.
-    var externalSessions: [String] = []
+    /// iTerm2 sessions started from MeiConnect that are still running.
+    private(set) var externalSessions: [ExternalSession] = []
+
+    /// Items with a running session, here or in iTerm2.
+    var connectedItemIDs: Set<String> {
+        Set(tabs.filter(\.isConnection).compactMap(\.itemID) + externalSessions.map(\.itemID))
+    }
 
     var defaultTerminal: TerminalApp {
         didSet { UserDefaults.standard.set(defaultTerminal.rawValue, forKey: "defaultTerminal") }
@@ -75,15 +132,15 @@ final class SessionStore {
             let command = try TerminalCommandBuilder.build(item: item, in: document, options: launchOptions)
             let terminal = document.effectiveSettings(for: item.id).terminal ?? defaultTerminal
             if terminal == .iterm2, Self.isITerm2Installed {
-                try openInITerm2(command, title: item.name)
+                try openInITerm2(command, item: item)
             } else {
-                openBuiltinTerminal(command, title: item.name)
+                openBuiltinTerminal(command, item: item)
             }
         case .rdp:
-            addTab(SessionTab(title: item.name, badge: "RDP", kind: .notice(
+            addTab(SessionTab(title: item.name, type: .rdp, kind: .notice(
                 "Embedded RDP (FreeRDP) is planned for milestone 5. This connection is saved and will open here.")))
         case .sftp:
-            addTab(SessionTab(title: item.name, badge: "SFTP", kind: .notice(
+            addTab(SessionTab(title: item.name, type: .sftp, kind: .notice(
                 "The SFTP browser is planned for milestone 4.")))
         case .tunnel:
             try openTunnel(item: item, in: document)
@@ -138,7 +195,7 @@ final class SessionStore {
             activeTabID = existing.id
             return
         }
-        addTab(SessionTab(title: folder.name, badge: "DIR", kind: .dashboard(documentID: documentID, folderID: folder.id)))
+        addTab(SessionTab(title: folder.name, type: .folder, kind: .dashboard(documentID: documentID, folderID: folder.id)))
     }
 
     // MARK: - Tunnels
@@ -154,7 +211,7 @@ final class SessionStore {
             startTunnel(item: item, commands: commands, tabID: existing.id)
             return
         }
-        var tab = SessionTab(title: item.name, badge: "TUN", kind: .tunnel)
+        var tab = SessionTab(title: item.name, type: .tunnel, kind: .tunnel)
         tab.itemID = item.id
         addTab(tab)
         startTunnel(item: item, commands: commands, tabID: tab.id)
@@ -192,14 +249,22 @@ final class SessionStore {
         }
     }
 
+    /// Ends every session of an item, here and in iTerm2.
+    func disconnect(itemID: String) {
+        tabs.filter { $0.isConnection && $0.itemID == itemID }.map(\.id).forEach(close)
+        externalSessions.filter { $0.itemID == itemID }.forEach { $0.stop() }
+    }
+
     // MARK: - iTerm2
 
-    private func openInITerm2(_ command: TerminalCommand, title: String) throws {
+    private func openInITerm2(_ command: TerminalCommand, item: Item) throws {
+        let title = item.name
         let launchDir = Self.workDirectory.appendingPathComponent("launch", isDirectory: true)
         try FileManager.default.createDirectory(at: launchDir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let script = launchDir.appendingPathComponent("\(UUID().uuidString).sh")
-        try ITerm2.launcherScript(for: command, title: title).write(to: script, atomically: true, encoding: .utf8)
+        let pidFile = script.deletingPathExtension().appendingPathExtension("pid")
+        try ITerm2.launcherScript(for: command, title: title, pidFile: pidFile.path).write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
 
         let source = ITerm2.appleScript(runningScriptAt: script.path, title: title)
@@ -210,15 +275,18 @@ final class SessionStore {
             let message = error[NSAppleScript.errorMessage] as? String ?? "\(error)"
             throw SessionError.iTerm2(message)
         }
-        externalSessions.insert(title, at: 0)
-        if externalSessions.count > 10 { externalSessions.removeLast() }
+        let session = ExternalSession(itemID: item.id, pidFile: pidFile)
+        externalSessions.append(session)
+        session.watch { [weak self] in
+            self?.externalSessions.removeAll { $0 === session }
+        }
     }
 
     // MARK: - Built-in terminal
 
-    private func openBuiltinTerminal(_ command: TerminalCommand, title: String) {
-        var tab = SessionTab(title: title, badge: "SSH", kind: .terminal)
-        tab.isRunning = true
+    private func openBuiltinTerminal(_ command: TerminalCommand, item: Item) {
+        var tab = SessionTab(title: item.name, type: .ssh, kind: .terminal)
+        tab.itemID = item.id
         let view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         view.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
         view.nativeBackgroundColor = NSColor(calibratedWhite: 0.07, alpha: 1)
