@@ -18,7 +18,7 @@ struct SidebarView: View {
                 ForEach(model.documents) { open in
                     Section {
                         if filter.isEmpty {
-                            OutlineGroup(open.document.items, children: \.children) { item in
+                            TreeRows(items: open.document.items) { item in
                                 row(item, documentID: open.id)
                             }
                         } else {
@@ -58,16 +58,16 @@ struct SidebarView: View {
             || (item.host ?? "").localizedCaseInsensitiveContains(filter)
     }
 
-    private func row(_ item: Item, documentID: String) -> some View {
+    private func row(_ item: Item, documentID: String) -> AnyView {
         let ref = NodeRef(documentID: documentID, itemID: item.id)
         let settings = model.document(id: documentID)?.document.effectiveSettings(for: item.id)
-        return ItemRow(item: item, viaSSM: item.type.isConnection && settings?.transport?.kind == .ssm)
+        return AnyView(ItemRow(item: item, viaSSM: item.type.isConnection && settings?.transport?.kind == .ssm)
             .tag(ref.tag)
             .draggable(ref.tag)
             .dropDestination(for: String.self) { tags, _ in
                 tags.forEach { model.move($0, onto: ref) }
                 return true
-            }
+            })
     }
 
     private func documentHeader(_ open: OpenDocument) -> some View {
@@ -138,6 +138,31 @@ struct SidebarView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 32)
+    }
+}
+
+/// The folder tree. Which folders are open lives in `AppModel`, so it survives the
+/// panel being hidden and shown again.
+struct TreeRows: View {
+    @Environment(AppModel.self) private var model
+    let items: [Item]
+    let row: (Item) -> AnyView
+
+    var body: some View {
+        ForEach(items) { item in
+            if item.type == .folder {
+                DisclosureGroup(isExpanded: Binding(
+                    get: { model.isExpanded(item.id) },
+                    set: { model.setExpanded(item.id, $0) }
+                )) {
+                    TreeRows(items: item.children ?? [], row: row)
+                } label: {
+                    row(item)
+                }
+            } else {
+                row(item)
+            }
+        }
     }
 }
 

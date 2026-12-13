@@ -91,16 +91,30 @@ final class AppModel {
         }
     }
 
+    /// Folders open in the navigation tree. Kept here (and saved) so the tree looks
+    /// the same after the auto-hide panel slides away and back, and after a restart.
+    var expandedFolders: Set<String> {
+        didSet { UserDefaults.standard.set(Array(expandedFolders), forKey: Self.expandedFoldersKey) }
+    }
+
     private static let openDocumentsKey = "openDocuments"
+    private static let expandedFoldersKey = "expandedFolders"
 
     init() {
         let defaults = UserDefaults.standard
         navigationMode = NavigationMode(rawValue: defaults.string(forKey: "navigationMode") ?? "") ?? .shown
         appearance = AppearanceSetting(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
+        expandedFolders = Set(defaults.stringArray(forKey: Self.expandedFoldersKey) ?? [])
         restoreDocuments()
     }
 
     // MARK: - Selection
+
+    func isExpanded(_ folderID: String) -> Bool { expandedFolders.contains(folderID) }
+
+    func setExpanded(_ folderID: String, _ expanded: Bool) {
+        if expanded { expandedFolders.insert(folderID) } else { expandedFolders.remove(folderID) }
+    }
 
     var selection: NodeRef? { selectionTag.flatMap(NodeRef.init(tag:)) }
 
@@ -226,6 +240,8 @@ final class AppModel {
                 doc.update(item)
             }
         }
+        // Open the folder a new item went into, so it is visible.
+        if isNew, let parent = ref.itemID { setExpanded(parent, true) }
         selectionTag = NodeRef(documentID: ref.documentID, itemID: item.id).tag
     }
 
