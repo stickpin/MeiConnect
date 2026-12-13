@@ -456,12 +456,16 @@ struct CredentialsEditorView: View {
         var cred = draft
         do {
             if !password.isEmpty {
-                let ref = cred.secretRef ?? "cred-\(cred.id)"
+                // Never reuse the passphrase's Keychain item: migrated key credentials
+                // keep their passphrase under the old "cred-<id>" name.
+                var ref = cred.secretRef ?? "cred-\(cred.id)-password"
+                if ref == cred.passphraseRef { ref = "cred-\(cred.id)-password" }
                 try Keychain.save(password, account: ref)
                 cred.secretRef = ref
             }
             if !passphrase.isEmpty, cred.hasKey {
-                let ref = cred.passphraseRef ?? "cred-\(cred.id)-passphrase"
+                var ref = cred.passphraseRef ?? "cred-\(cred.id)-passphrase"
+                if ref == cred.secretRef { ref = "cred-\(cred.id)-passphrase" }
                 try Keychain.save(passphrase, account: ref)
                 cred.passphraseRef = ref
             }
