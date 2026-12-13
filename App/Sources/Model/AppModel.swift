@@ -79,6 +79,9 @@ final class AppModel {
     var editor: EditorRequest?
     var alertMessage: String?
     var showInspector = false
+    var showToolbar: Bool = UserDefaults.standard.object(forKey: "showToolbar") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showToolbar, forKey: "showToolbar") }
+    }
     let sessions = SessionStore()
 
     var navigationMode: NavigationMode {

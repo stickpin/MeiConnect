@@ -93,6 +93,12 @@ struct InspectorView: View {
     }
 
     private func forwardText(_ forward: PortForward) -> String {
+        let base = forwardBase(forward)
+        guard let note = forward.description, !note.isEmpty else { return base }
+        return "\(base)  (\(note))"
+    }
+
+    private func forwardBase(_ forward: PortForward) -> String {
         switch forward.location {
         case .local: return "Local \(forward.sourcePort) → \(forward.destination ?? "?")"
         case .remote: return "Remote \(forward.sourcePort) → \(forward.destination ?? "?")"

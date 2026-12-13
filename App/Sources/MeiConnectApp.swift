@@ -39,6 +39,11 @@ struct MeiConnectApp: App {
                 }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
             }
+            // Replaces the system item so the choice is saved between launches.
+            CommandGroup(replacing: .toolbar) {
+                Button(model.showToolbar ? "Hide Toolbar" : "Show Toolbar") { model.showToolbar.toggle() }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
+            }
             CommandGroup(after: .sidebar) {
                 Picker("Navigation Panel", selection: Bindable(model).navigationMode) {
                     ForEach(NavigationMode.allCases) { Text($0.label).tag($0) }

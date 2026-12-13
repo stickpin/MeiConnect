@@ -96,6 +96,10 @@ struct TunnelSessionView: View {
                     Text(forward.location == .dynamic ? "SOCKS proxy" : (forward.destination ?? ""))
                         .textSelection(.enabled)
                 }
+                TableColumn("Description") { forward in
+                    Text(forward.description ?? "")
+                        .foregroundStyle(.secondary)
+                }
                 TableColumn("Connect to") { forward in
                     Text(verbatim: forward.location == .remote ? "on the server" : "localhost:\(forward.sourcePort)")
                         .textSelection(.enabled)

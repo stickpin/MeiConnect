@@ -181,10 +181,13 @@ public struct PortForward: Codable, Hashable, Identifiable, Sendable {
     /// `host:port`, such as `10.0.192.169:3389`. Unused for dynamic forwards.
     public var destination: String?
     public var ipProtocol: ForwardIPProtocol
+    /// What the forward is for, such as "web-1 RDP".
+    public var description: String?
 
     public init(id: String = Item.newID(), location: ForwardLocation = .local, sourcePort: Int,
-                destination: String? = nil, ipProtocol: ForwardIPProtocol = .auto) {
+                destination: String? = nil, ipProtocol: ForwardIPProtocol = .auto, description: String? = nil) {
         self.id = id
+        self.description = description
         self.location = location
         self.sourcePort = sourcePort
         self.destination = destination
@@ -225,9 +228,20 @@ public struct PortForward: Codable, Hashable, Identifiable, Sendable {
             .replacingOccurrences(of: " -R", with: "\n-R")
             .replacingOccurrences(of: " -D", with: "\n-D")
         for raw in normalized.split(whereSeparator: \.isNewline) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
+            var line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") || line == "ssh" { continue }
-            if let forward = parseLine(line) { forwards.append(forward) } else { rejected.append(line) }
+            // `45001:10.0.0.5:3389  # web-1 RDP`: text after " #" becomes the description.
+            var note: String?
+            if let mark = line.range(of: " #") {
+                note = line[mark.upperBound...].trimmingCharacters(in: .whitespaces)
+                line = line[..<mark.lowerBound].trimmingCharacters(in: .whitespaces)
+            }
+            if var forward = parseLine(line) {
+                forward.description = (note?.isEmpty ?? true) ? nil : note
+                forwards.append(forward)
+            } else {
+                rejected.append(line)
+            }
         }
         return (forwards, rejected)
     }

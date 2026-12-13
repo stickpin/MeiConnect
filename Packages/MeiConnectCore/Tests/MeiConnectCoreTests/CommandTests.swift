@@ -119,6 +119,15 @@ final class CommandTests: XCTestCase {
         XCTAssertTrue(args.joined(separator: " ").contains("-L 15432:db:5432"))
     }
 
+    func testForwardDescriptions() throws {
+        let parsed = PortForward.parse("45001:10.0.192.169:3389  # web-1 RDP\n45002:10.0.160.32:3389")
+        XCTAssertEqual(parsed.forwards.map(\.description), ["web-1 RDP", nil])
+        let data = try JSONEncoder().encode(parsed.forwards[0])
+        XCTAssertEqual(try JSONDecoder().decode(PortForward.self, from: data).description, "web-1 RDP")
+        let old = #"{"id":"a","location":"local","sourcePort":1,"destination":"h:2","ipProtocol":"auto"}"#
+        XCTAssertNil(try JSONDecoder().decode(PortForward.self, from: Data(old.utf8)).description)
+    }
+
     func testForwardsDisableControlMaster() throws {
         let opts = LaunchOptions(controlDirectory: "/tmp/cm")
         let plain = Item(type: .ssh, name: "a", host: "h")

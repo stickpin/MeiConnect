@@ -43,6 +43,7 @@ struct ContentView: View {
                 .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
         }
         .toolbar { toolbarContent }
+        .toolbar(model.showToolbar ? .visible : .hidden, for: .windowToolbar)
         .sheet(item: $model.editor) { request in
             EditorSheet(request: request)
                 .environment(model)

@@ -257,6 +257,7 @@ struct ItemEditorView: View {
                     .foregroundStyle(.secondary)
                 }
                 ForEach(forwards) { $forward in
+                    VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Picker("Location", selection: $forward.location) {
                             Text("Local").tag(ForwardLocation.local)
@@ -287,6 +288,11 @@ struct ItemEditorView: View {
                         .buttonStyle(.borderless)
                         .help("Remove")
                     }
+                    TextField("Description", text: $forward.description.orEmpty,
+                              prompt: Text("Description, such as what this port reaches"))
+                        .labelsHidden()
+                        .font(.callout)
+                    }
                 }
                 HStack {
                     Button("Add") {
@@ -294,7 +300,7 @@ struct ItemEditorView: View {
                         forwards.wrappedValue.append(PortForward(sourcePort: next))
                     }
                     Button("Add from Clipboard") { pasteForwards() }
-                        .help("Paste lines like 45001:10.0.0.5:3389, -L 45001:10.0.0.5:3389 or a whole ssh -L … command")
+                        .help("Paste lines like 45001:10.0.0.5:3389 # description, -L 45001:10.0.0.5:3389 or a whole ssh -L … command")
                     Spacer()
                     if let pasteMessage {
                         Text(pasteMessage).font(.caption).foregroundStyle(.secondary)
