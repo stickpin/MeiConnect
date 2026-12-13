@@ -200,13 +200,20 @@ struct ItemRow: View {
             if viaSSM {
                 TypeBadge(text: "SSM", color: .purple, style: isSelected ? .inverted : .tinted)
             }
-            if isConnected, let onDisconnect {
-                Button(action: onDisconnect) {
-                    Image(systemName: "eject.fill").font(.system(size: 10))
+            // Every connection keeps a fixed slot for ⏏, so the SSM labels line up
+            // whether or not the item is connected.
+            if item.type != .folder {
+                ZStack {
+                    if isConnected, let onDisconnect {
+                        Button(action: onDisconnect) {
+                            Image(systemName: "eject.fill").font(.system(size: 10))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                        .help("Disconnect")
+                    }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(isSelected ? Color.white : Color.secondary)
-                .help("Disconnect")
+                .frame(width: 14)
             }
         }
     }
