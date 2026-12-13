@@ -82,7 +82,21 @@ final class AppModel {
     let sessions = SessionStore()
 
     var navigationMode: NavigationMode {
-        didSet { UserDefaults.standard.set(navigationMode.rawValue, forKey: "navigationMode") }
+        didSet {
+            UserDefaults.standard.set(navigationMode.rawValue, forKey: "navigationMode")
+            if navigationMode != .hidden {
+                UserDefaults.standard.set(navigationMode.rawValue, forKey: "lastVisibleNavigationMode")
+            }
+        }
+    }
+
+    /// Hides the navigation panel, or brings back the mode it had (Show or Auto-hide).
+    func toggleNavigationPanel() {
+        if navigationMode == .hidden {
+            navigationMode = NavigationMode(rawValue: UserDefaults.standard.string(forKey: "lastVisibleNavigationMode") ?? "") ?? .shown
+        } else {
+            navigationMode = .hidden
+        }
     }
     var appearance: AppearanceSetting {
         didSet {

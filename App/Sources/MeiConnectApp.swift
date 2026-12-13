@@ -43,9 +43,7 @@ struct MeiConnectApp: App {
                 Picker("Navigation Panel", selection: Bindable(model).navigationMode) {
                     ForEach(NavigationMode.allCases) { Text($0.label).tag($0) }
                 }
-                Button("Toggle Navigation Panel") {
-                    model.navigationMode = model.navigationMode == .shown ? .hidden : .shown
-                }
+                Button("Toggle Navigation Panel") { model.toggleNavigationPanel() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
                 Button("Toggle Properties") { model.showInspector.toggle() }
                     .keyboardShortcut("p", modifiers: [.command, .option])
