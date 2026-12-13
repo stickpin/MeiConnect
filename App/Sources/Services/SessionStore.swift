@@ -1,0 +1,203 @@
+import AppKit
+import Foundation
+import MeiConnectCore
+import Observation
+import SwiftTerm
+
+struct SessionTab: Identifiable, Hashable {
+    enum Kind: Hashable {
+        case terminal
+        case dashboard(documentID: String, folderID: String)
+        case notice(String)
+    }
+
+    let id = UUID()
+    var title: String
+    var badge: String
+    var kind: Kind
+    var isRunning = true
+}
+
+/// Open session tabs, and launching sessions in iTerm2 or the built-in terminal.
+@Observable
+final class SessionStore {
+    var tabs: [SessionTab] = []
+    var activeTabID: UUID?
+    /// iTerm2 sessions started from MeiConnect, newest first, shown in the sidebar.
+    var externalSessions: [String] = []
+
+    var defaultTerminal: TerminalApp {
+        didSet { UserDefaults.standard.set(defaultTerminal.rawValue, forKey: "defaultTerminal") }
+    }
+
+    @ObservationIgnored private var terminals: [UUID: LocalProcessTerminalView] = [:]
+    @ObservationIgnored private var delegates: [UUID: TerminalDelegate] = [:]
+
+    init() {
+        defaultTerminal = TerminalApp(rawValue: UserDefaults.standard.string(forKey: "defaultTerminal") ?? "") ?? .iterm2
+    }
+
+    static var workDirectory: URL {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".meiconnect", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        return dir
+    }
+
+    var launchOptions: LaunchOptions {
+        let defaults = UserDefaults.standard
+        return LaunchOptions(
+            sshPath: defaults.string(forKey: "sshPath").flatMap { $0.isEmpty ? nil : $0 } ?? "/usr/bin/ssh",
+            awsPath: defaults.string(forKey: "awsPath").flatMap { $0.isEmpty ? nil : $0 } ?? "aws",
+            controlDirectory: Self.workDirectory.path,
+            askpassExecutable: Bundle.main.executablePath
+        )
+    }
+
+    static var isITerm2Installed: Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: ITerm2.bundleIdentifier) != nil
+    }
+
+    var activeTab: SessionTab? { tabs.first { $0.id == activeTabID } }
+
+    // MARK: - Opening
+
+    func connect(item: Item, in document: MeiDocument) throws {
+        switch item.type {
+        case .ssh:
+            let command = try TerminalCommandBuilder.build(item: item, in: document, options: launchOptions)
+            let terminal = document.effectiveSettings(for: item.id).terminal ?? defaultTerminal
+            if terminal == .iterm2, Self.isITerm2Installed {
+                try openInITerm2(command, title: item.name)
+            } else {
+                openBuiltinTerminal(command, title: item.name)
+            }
+        case .rdp:
+            addTab(SessionTab(title: item.name, badge: "RDP", kind: .notice(
+                "Embedded RDP (FreeRDP) is planned for milestone 5. This connection is saved and will open here.")))
+        case .sftp:
+            addTab(SessionTab(title: item.name, badge: "SFTP", kind: .notice(
+                "The SFTP browser is planned for milestone 4.")))
+        case .tunnel:
+            addTab(SessionTab(title: item.name, badge: "TUN", kind: .notice(
+                "Tunnels (SSH -L/-R/-D and both SSM port forwards) are planned for milestones 2 and 3.")))
+        case .folder:
+            break
+        }
+    }
+
+    func openDashboard(documentID: String, folder: Item) {
+        if let existing = tabs.first(where: { $0.kind == .dashboard(documentID: documentID, folderID: folder.id) }) {
+            activeTabID = existing.id
+            return
+        }
+        addTab(SessionTab(title: folder.name, badge: "DIR", kind: .dashboard(documentID: documentID, folderID: folder.id)))
+    }
+
+    private func addTab(_ tab: SessionTab) {
+        tabs.append(tab)
+        activeTabID = tab.id
+    }
+
+    func close(_ id: UUID) {
+        if let view = terminals.removeValue(forKey: id) {
+            view.terminate()
+        }
+        delegates.removeValue(forKey: id)
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs.remove(at: index)
+        if activeTabID == id {
+            activeTabID = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id
+        }
+    }
+
+    // MARK: - iTerm2
+
+    private func openInITerm2(_ command: TerminalCommand, title: String) throws {
+        let launchDir = Self.workDirectory.appendingPathComponent("launch", isDirectory: true)
+        try FileManager.default.createDirectory(at: launchDir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let script = launchDir.appendingPathComponent("\(UUID().uuidString).sh")
+        try ITerm2.launcherScript(for: command, title: title).write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+
+        let source = ITerm2.appleScript(runningScriptAt: script.path, title: title)
+        var error: NSDictionary?
+        NSAppleScript(source: source)?.executeAndReturnError(&error)
+        if let error {
+            try? FileManager.default.removeItem(at: script)
+            let message = error[NSAppleScript.errorMessage] as? String ?? "\(error)"
+            throw SessionError.iTerm2(message)
+        }
+        externalSessions.insert(title, at: 0)
+        if externalSessions.count > 10 { externalSessions.removeLast() }
+    }
+
+    // MARK: - Built-in terminal
+
+    private func openBuiltinTerminal(_ command: TerminalCommand, title: String) {
+        var tab = SessionTab(title: title, badge: "SSH", kind: .terminal)
+        tab.isRunning = true
+        let view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        view.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        view.nativeBackgroundColor = NSColor(calibratedWhite: 0.07, alpha: 1)
+        view.nativeForegroundColor = NSColor(calibratedWhite: 0.88, alpha: 1)
+        let delegate = TerminalDelegate(tabID: tab.id, store: self)
+        view.processDelegate = delegate
+        terminals[tab.id] = view
+        delegates[tab.id] = delegate
+        addTab(tab)
+
+        var env = command.processEnvironment(base: ProcessInfo.processInfo.environment)
+        env["TERM"] = "xterm-256color"
+        let envList = env.map { "\($0.key)=\($0.value)" }
+        // `/usr/bin/env` finds `aws` through PATH when the executable is not a full path.
+        view.startProcess(executable: "/usr/bin/env", args: [command.executable] + command.arguments,
+                          environment: envList, execName: nil)
+    }
+
+    func terminalView(for id: UUID) -> LocalProcessTerminalView? {
+        terminals[id]
+    }
+
+    fileprivate func processEnded(_ id: UUID, exitCode: Int32?) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs[index].isRunning = false
+        if let view = terminals[id] {
+            let text = "\r\n[MeiConnect] Session ended" + (exitCode.map { " (exit code \($0))" } ?? "") + ".\r\n"
+            view.feed(text: text)
+        }
+    }
+}
+
+enum SessionError: LocalizedError {
+    case iTerm2(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .iTerm2(let message):
+            return "iTerm2 could not open the session: \(message). Check that MeiConnect may control iTerm2 in System Settings > Privacy & Security > Automation."
+        }
+    }
+}
+
+private final class TerminalDelegate: NSObject, LocalProcessTerminalViewDelegate {
+    let tabID: UUID
+    weak var store: SessionStore?
+
+    init(tabID: UUID, store: SessionStore) {
+        self.tabID = tabID
+        self.store = store
+    }
+
+    func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
+    func setTerminalTitle(source: LocalProcessTerminalView, title: String) {}
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+
+    func processTerminated(source: TerminalView, exitCode: Int32?) {
+        let id = tabID
+        DispatchQueue.main.async { [weak self] in
+            self?.store?.processEnded(id, exitCode: exitCode)
+        }
+    }
+}

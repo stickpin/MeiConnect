@@ -1,0 +1,185 @@
+import Foundation
+
+/// A `.meiconnect` file: a tree of folders and connections plus the credentials they use.
+public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
+    public static let formatID = "meiconnect/1"
+    public static let fileExtension = "meiconnect"
+
+    public var format: String
+    public var id: String
+    public var name: String
+    /// Settings every item in the document inherits.
+    public var settings: Settings
+    public var items: [Item]
+    public var credentials: [Credential]
+
+    public init(id: String = Item.newID(), name: String, settings: Settings = Settings(),
+                items: [Item] = [], credentials: [Credential] = []) {
+        self.format = MeiDocument.formatID
+        self.id = id
+        self.name = name
+        self.settings = settings
+        self.items = items
+        self.credentials = credentials
+    }
+
+    enum CodingKeys: String, CodingKey { case format, id, name, settings, items, credentials }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        format = try c.decode(String.self, forKey: .format)
+        guard format.hasPrefix("meiconnect/") else { throw DocumentError.unsupportedFormat(format) }
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? Item.newID()
+        name = try c.decode(String.self, forKey: .name)
+        settings = try c.decodeIfPresent(Settings.self, forKey: .settings) ?? Settings()
+        items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
+        credentials = try c.decodeIfPresent([Credential].self, forKey: .credentials) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(format, forKey: .format)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        if !settings.isEmpty { try c.encode(settings, forKey: .settings) }
+        try c.encode(items, forKey: .items)
+        try c.encode(credentials, forKey: .credentials)
+    }
+
+    // MARK: - Reading and writing
+
+    public static func decode(_ data: Data) throws -> MeiDocument {
+        try JSONDecoder().decode(MeiDocument.self, from: data)
+    }
+
+    public func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(self)
+    }
+
+    public static func load(from url: URL) throws -> MeiDocument {
+        try decode(Data(contentsOf: url))
+    }
+
+    public func save(to url: URL) throws {
+        try encoded().write(to: url, options: .atomic)
+    }
+
+    // MARK: - Tree queries
+
+    /// The chain of items from the top level down to the item with `id`, both included.
+    public func path(to id: String) -> [Item]? {
+        func search(_ items: [Item], trail: [Item]) -> [Item]? {
+            for item in items {
+                let next = trail + [item]
+                if item.id == id { return next }
+                if let children = item.children, let found = search(children, trail: next) { return found }
+            }
+            return nil
+        }
+        return search(items, trail: [])
+    }
+
+    public func item(withID id: String) -> Item? {
+        path(to: id)?.last
+    }
+
+    public func credential(withID id: String?) -> Credential? {
+        guard let id else { return nil }
+        return credentials.first { $0.id == id }
+    }
+
+    /// The settings that apply to an item once everything it inherits is filled in.
+    public func effectiveSettings(for id: String) -> Settings {
+        guard let path = path(to: id) else { return settings }
+        return path.reduce(settings) { inherited, item in item.settings.merged(over: inherited) }
+    }
+
+    /// The settings an item inherits from its document and folders, without its own.
+    public func inheritedSettings(for id: String) -> Settings {
+        guard let path = path(to: id) else { return settings }
+        return path.dropLast().reduce(settings) { inherited, item in item.settings.merged(over: inherited) }
+    }
+
+    /// Every connection in the document, depth first.
+    public var allConnections: [Item] {
+        var result: [Item] = []
+        func walk(_ items: [Item]) {
+            for item in items {
+                if item.type.isConnection { result.append(item) }
+                if let children = item.children { walk(children) }
+            }
+        }
+        walk(items)
+        return result
+    }
+
+    // MARK: - Tree edits
+
+    /// Inserts `item` into the folder with `folderID`, or at the top level when `folderID` is nil.
+    @discardableResult
+    public mutating func insert(_ item: Item, into folderID: String?) -> Bool {
+        guard let folderID else {
+            items.append(item)
+            return true
+        }
+        return Self.modify(&items, id: folderID) { folder in
+            guard folder.type == .folder else { return false }
+            folder.children = (folder.children ?? []) + [item]
+            return true
+        }
+    }
+
+    /// Replaces the item with the same id, keeping its children.
+    @discardableResult
+    public mutating func update(_ item: Item) -> Bool {
+        Self.modify(&items, id: item.id) { existing in
+            let children = existing.children
+            existing = item
+            if existing.type == .folder { existing.children = item.children ?? children ?? [] }
+            return true
+        }
+    }
+
+    @discardableResult
+    public mutating func remove(id: String) -> Item? {
+        Self.remove(&items, id: id)
+    }
+
+    /// Moves the item with `id` into the folder `folderID` (nil = top level).
+    @discardableResult
+    public mutating func move(id: String, into folderID: String?) -> Bool {
+        if let folderID, let path = path(to: folderID), path.contains(where: { $0.id == id }) { return false }
+        guard let item = remove(id: id) else { return false }
+        if insert(item, into: folderID) { return true }
+        items.append(item)
+        return false
+    }
+
+    private static func modify(_ items: inout [Item], id: String, _ change: (inout Item) -> Bool) -> Bool {
+        for index in items.indices {
+            if items[index].id == id { return change(&items[index]) }
+            if items[index].children != nil, modify(&items[index].children!, id: id, change) { return true }
+        }
+        return false
+    }
+
+    private static func remove(_ items: inout [Item], id: String) -> Item? {
+        if let index = items.firstIndex(where: { $0.id == id }) { return items.remove(at: index) }
+        for index in items.indices where items[index].children != nil {
+            if let found = remove(&items[index].children!, id: id) { return found }
+        }
+        return nil
+    }
+}
+
+public enum DocumentError: Error, Equatable, CustomStringConvertible {
+    case unsupportedFormat(String)
+
+    public var description: String {
+        switch self {
+        case .unsupportedFormat(let format): return "Unsupported document format \"\(format)\"."
+        }
+    }
+}

@@ -1,0 +1,278 @@
+import AppKit
+import Foundation
+import MeiConnectCore
+import Observation
+
+/// How the navigation panel behaves.
+enum NavigationMode: String, CaseIterable, Identifiable {
+    case shown, autoHide, hidden
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .shown: return "Show"
+        case .autoHide: return "Auto-hide"
+        case .hidden: return "Hide"
+        }
+    }
+}
+
+enum AppearanceSetting: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+
+    func apply() {
+        switch self {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+/// A document open in the sidebar, with the file it was loaded from.
+struct OpenDocument: Identifiable, Hashable {
+    var url: URL
+    var document: MeiDocument
+    var id: String { document.id }
+}
+
+/// A node selected in the sidebar: a document root or an item inside it.
+struct NodeRef: Hashable, Codable {
+    var documentID: String
+    var itemID: String?
+
+    var tag: String { itemID.map { "\(documentID)|\($0)" } ?? documentID }
+
+    init(documentID: String, itemID: String?) {
+        self.documentID = documentID
+        self.itemID = itemID
+    }
+
+    init?(tag: String) {
+        let parts = tag.split(separator: "|", maxSplits: 1).map(String.init)
+        guard let first = parts.first else { return nil }
+        documentID = first
+        itemID = parts.count > 1 ? parts[1] : nil
+    }
+}
+
+/// What the editor sheet is editing.
+enum EditorRequest: Identifiable {
+    case item(NodeRef, Item, isNew: Bool)
+    case document(String)
+    case credentials(String)
+
+    var id: String {
+        switch self {
+        case .item(let ref, let item, _): return "item-\(ref.documentID)-\(item.id)"
+        case .document(let id): return "doc-\(id)"
+        case .credentials(let id): return "cred-\(id)"
+        }
+    }
+}
+
+@Observable
+final class AppModel {
+    var documents: [OpenDocument] = []
+    var selectionTag: String?
+    var editor: EditorRequest?
+    var alertMessage: String?
+    var showInspector = false
+    let sessions = SessionStore()
+
+    var navigationMode: NavigationMode {
+        didSet { UserDefaults.standard.set(navigationMode.rawValue, forKey: "navigationMode") }
+    }
+    var appearance: AppearanceSetting {
+        didSet {
+            UserDefaults.standard.set(appearance.rawValue, forKey: "appearance")
+            appearance.apply()
+        }
+    }
+
+    private static let openDocumentsKey = "openDocuments"
+
+    init() {
+        let defaults = UserDefaults.standard
+        navigationMode = NavigationMode(rawValue: defaults.string(forKey: "navigationMode") ?? "") ?? .shown
+        appearance = AppearanceSetting(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
+        restoreDocuments()
+    }
+
+    // MARK: - Selection
+
+    var selection: NodeRef? { selectionTag.flatMap(NodeRef.init(tag:)) }
+
+    var selectedItem: Item? {
+        guard let ref = selection, let itemID = ref.itemID else { return nil }
+        return document(id: ref.documentID)?.document.item(withID: itemID)
+    }
+
+    func document(id: String) -> OpenDocument? {
+        documents.first { $0.id == id }
+    }
+
+    /// The folder new items go into: the selected folder, or the selected item's folder.
+    func targetFolder(for ref: NodeRef?) -> (documentID: String, folderID: String?)? {
+        guard let ref = ref ?? documents.first.map({ NodeRef(documentID: $0.id, itemID: nil) }),
+              let doc = document(id: ref.documentID) else { return nil }
+        guard let itemID = ref.itemID, let path = doc.document.path(to: itemID) else { return (doc.id, nil) }
+        if path.last?.type == .folder { return (doc.id, itemID) }
+        return (doc.id, path.dropLast().last?.id)
+    }
+
+    // MARK: - Documents
+
+    static var supportDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("MeiConnect", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func restoreDocuments() {
+        let paths = UserDefaults.standard.stringArray(forKey: Self.openDocumentsKey) ?? []
+        for path in paths {
+            let url = URL(fileURLWithPath: path)
+            if let doc = try? MeiDocument.load(from: url) {
+                documents.append(OpenDocument(url: url, document: doc))
+            }
+        }
+        if documents.isEmpty {
+            let url = Self.supportDirectory.appendingPathComponent("My connections.\(MeiDocument.fileExtension)")
+            let doc = (try? MeiDocument.load(from: url)) ?? MeiDocument.sample()
+            documents.append(OpenDocument(url: url, document: doc))
+            save(doc.id)
+        }
+        rememberOpenDocuments()
+    }
+
+    private func rememberOpenDocuments() {
+        UserDefaults.standard.set(documents.map(\.url.path), forKey: Self.openDocumentsKey)
+    }
+
+    func open(url: URL) {
+        if documents.contains(where: { $0.url == url }) { return }
+        do {
+            let doc = try MeiDocument.load(from: url)
+            if documents.contains(where: { $0.id == doc.id }) {
+                alertMessage = "A document with the same id is already open."
+                return
+            }
+            documents.append(OpenDocument(url: url, document: doc))
+            rememberOpenDocuments()
+        } catch {
+            alertMessage = "Could not open \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    func newDocument(at url: URL) {
+        let name = url.deletingPathExtension().lastPathComponent
+        let doc = MeiDocument(name: name)
+        documents.append(OpenDocument(url: url, document: doc))
+        save(doc.id)
+        rememberOpenDocuments()
+        selectionTag = NodeRef(documentID: doc.id, itemID: nil).tag
+    }
+
+    func close(documentID: String) {
+        documents.removeAll { $0.id == documentID }
+        rememberOpenDocuments()
+        if selection?.documentID == documentID { selectionTag = nil }
+    }
+
+    func save(_ documentID: String) {
+        guard let doc = document(id: documentID) else { return }
+        do {
+            try doc.document.save(to: doc.url)
+        } catch {
+            alertMessage = "Could not save \(doc.url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    /// Applies a change to a document and saves it straight away.
+    func mutate(_ documentID: String, _ change: (inout MeiDocument) -> Void) {
+        guard let index = documents.firstIndex(where: { $0.id == documentID }) else { return }
+        change(&documents[index].document)
+        save(documentID)
+    }
+
+    // MARK: - Items
+
+    func beginNewItem(_ type: ItemType, near ref: NodeRef? = nil) {
+        guard let target = targetFolder(for: ref ?? selection) else { return }
+        let name = type == .folder ? "New folder" : "New \(type.badge) connection"
+        var item = Item(type: type, name: name)
+        if type == .tunnel { item.tunnel = TunnelSpec(mode: .ssmPort) }
+        editor = .item(NodeRef(documentID: target.documentID, itemID: target.folderID), item, isNew: true)
+    }
+
+    func beginEdit(_ ref: NodeRef) {
+        guard let itemID = ref.itemID else {
+            editor = .document(ref.documentID)
+            return
+        }
+        guard let item = document(id: ref.documentID)?.document.item(withID: itemID) else { return }
+        editor = .item(ref, item, isNew: false)
+    }
+
+    /// Saves an item from the editor. For a new item, `ref.itemID` is the parent folder.
+    func commit(_ item: Item, ref: NodeRef, isNew: Bool) {
+        mutate(ref.documentID) { doc in
+            if isNew {
+                doc.insert(item, into: ref.itemID)
+            } else {
+                doc.update(item)
+            }
+        }
+        selectionTag = NodeRef(documentID: ref.documentID, itemID: item.id).tag
+    }
+
+    func delete(_ ref: NodeRef) {
+        guard let itemID = ref.itemID else { return }
+        mutate(ref.documentID) { _ = $0.remove(id: itemID) }
+        if selectionTag == ref.tag { selectionTag = nil }
+    }
+
+    func duplicate(_ ref: NodeRef) {
+        guard let itemID = ref.itemID, let doc = document(id: ref.documentID)?.document,
+              let path = doc.path(to: itemID), var copy = path.last else { return }
+        func renew(_ item: inout Item) {
+            item.id = Item.newID()
+            if item.children != nil {
+                for index in item.children!.indices { renew(&item.children![index]) }
+            }
+        }
+        renew(&copy)
+        copy.name += " copy"
+        mutate(ref.documentID) { _ = $0.insert(copy, into: path.dropLast().last?.id) }
+    }
+
+    func move(_ tag: String, onto target: NodeRef) {
+        guard let source = NodeRef(tag: tag), let itemID = source.itemID,
+              source.documentID == target.documentID,
+              let folder = targetFolder(for: target) else { return }
+        mutate(source.documentID) { _ = $0.move(id: itemID, into: folder.folderID) }
+    }
+
+    // MARK: - Connecting
+
+    func connect(_ ref: NodeRef?) {
+        guard let ref, let itemID = ref.itemID, let open = document(id: ref.documentID),
+              let item = open.document.item(withID: itemID) else { return }
+        if item.type == .folder {
+            sessions.openDashboard(documentID: open.id, folder: item)
+            return
+        }
+        do {
+            try sessions.connect(item: item, in: open.document)
+        } catch {
+            alertMessage = "\(item.name): \(error.localizedDescription)"
+        }
+    }
+}
+
+extension CommandError: LocalizedError {
+    public var errorDescription: String? { description }
+}

@@ -1,0 +1,86 @@
+import MeiConnectCore
+import SwiftUI
+
+/// Read-only view of the selected item's effective settings, marking inherited values.
+struct InspectorView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ScrollView {
+            if let ref = model.selection, let itemID = ref.itemID,
+               let doc = model.document(id: ref.documentID)?.document,
+               let item = doc.item(withID: itemID) {
+                content(item: item, doc: doc, ref: ref)
+            } else {
+                Text("Select a connection to see its properties.")
+                    .foregroundStyle(.secondary)
+                    .padding()
+            }
+        }
+    }
+
+    private func content(item: Item, doc: MeiDocument, ref: NodeRef) -> some View {
+        let effective = doc.effectiveSettings(for: item.id)
+        let own = item.settings
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                TypeBadge(text: item.type.badge, color: item.type.color)
+                Text(item.name).font(.headline)
+            }
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                if item.type.isConnection {
+                    row("Host", item.host, inherited: false)
+                }
+                row("Transport", transportText(effective.transport, type: item.type == .folder ? .ssh : item.type),
+                    inherited: own.transport == nil && effective.transport != nil)
+                if effective.transport?.kind == .ssm {
+                    row("Target", effective.transport?.target, inherited: own.transport == nil)
+                }
+                if effective.transport?.kind == .sshJump {
+                    row("Jump host", effective.transport?.jumpHost, inherited: own.transport == nil)
+                }
+                row("User", effective.user, inherited: own.user == nil && effective.user != nil)
+                row("Port", effective.port.map(String.init), inherited: own.port == nil && effective.port != nil)
+                row("Credential", doc.credential(withID: effective.credential)?.name,
+                    inherited: own.credential == nil && effective.credential != nil)
+                row("AWS profile", effective.aws?.profile, inherited: own.aws?.profile == nil && effective.aws?.profile != nil)
+                row("AWS region", effective.aws?.region, inherited: own.aws?.region == nil && effective.aws?.region != nil)
+                if item.type == .ssh {
+                    row("Terminal", (effective.terminal ?? model.sessions.defaultTerminal) == .iterm2 ? "iTerm2" : "Built-in",
+                        inherited: own.terminal == nil)
+                }
+            }
+            if let notes = item.notes, !notes.isEmpty {
+                Text(notes).font(.callout).foregroundStyle(.secondary)
+            }
+            if item.type == .ssh, let command = try? TerminalCommandBuilder.build(item: item, in: doc, options: model.sessions.launchOptions) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Runs").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(command.shellLine)
+                        .font(.system(size: 11, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+            }
+            HStack {
+                Button("Edit…") { model.beginEdit(ref) }
+                Button("Connect") { model.connect(ref) }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func row(_ label: String, _ value: String?, inherited: Bool) -> some View {
+        if let value, !value.isEmpty {
+            GridRow {
+                Text(label).foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text(value).textSelection(.enabled)
+                    if inherited { Text("(inherited)").foregroundStyle(.tertiary) }
+                }
+            }
+        }
+    }
+}

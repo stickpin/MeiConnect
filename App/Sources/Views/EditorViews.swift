@@ -1,0 +1,478 @@
+import AppKit
+import MeiConnectCore
+import SwiftUI
+
+struct EditorSheet: View {
+    let request: EditorRequest
+
+    var body: some View {
+        switch request {
+        case .item(let ref, let item, let isNew):
+            ItemEditorView(ref: ref, original: item, isNew: isNew)
+        case .document(let id):
+            DocumentEditorView(documentID: id)
+        case .credentials(let id):
+            CredentialsEditorView(documentID: id)
+        }
+    }
+}
+
+// MARK: - Binding helpers
+
+extension Binding where Value == String? {
+    /// Edits an optional string as text; an empty field means "inherit".
+    var orEmpty: Binding<String> {
+        Binding<String>(
+            get: { wrappedValue ?? "" },
+            set: { wrappedValue = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        )
+    }
+}
+
+extension Binding where Value == Int? {
+    var asText: Binding<String> {
+        Binding<String>(
+            get: { wrappedValue.map(String.init) ?? "" },
+            set: { wrappedValue = Int($0.trimmingCharacters(in: .whitespaces)) }
+        )
+    }
+}
+
+/// Transport choice including "inherit from folder".
+enum TransportChoice: String, CaseIterable, Identifiable {
+    case inherit, direct, sshJump, ssm
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .inherit: return "Inherit"
+        case .direct: return "Direct"
+        case .sshJump: return "SSH jump host"
+        case .ssm: return "AWS SSM"
+        }
+    }
+}
+
+// MARK: - Item editor
+
+struct ItemEditorView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let ref: NodeRef
+    let original: Item
+    let isNew: Bool
+    @State private var item: Item
+
+    init(ref: NodeRef, original: Item, isNew: Bool) {
+        self.ref = ref
+        self.original = original
+        self.isNew = isNew
+        _item = State(initialValue: original)
+    }
+
+    private var document: MeiDocument? { model.document(id: ref.documentID)?.document }
+
+    /// What this item would get from its folders if a field is left empty.
+    private var inherited: ItemSettings {
+        guard let doc = document else { return ItemSettings() }
+        if isNew {
+            return ref.itemID.map { doc.effectiveSettings(for: $0) } ?? doc.settings
+        }
+        return doc.inheritedSettings(for: item.id)
+    }
+
+    private var effectiveTransport: Transport? { item.settings.transport ?? inherited.transport }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                TypeBadge(text: item.type.badge, color: item.type.color)
+                Text(isNew ? "New \(item.type == .folder ? "folder" : "connection")" : "Edit \(original.name)")
+                    .font(.headline)
+                Spacer()
+            }
+            .padding()
+
+            Form {
+                Section("General") {
+                    TextField("Name", text: $item.name)
+                    if item.type.isConnection {
+                        TextField("Host", text: $item.host.orEmpty,
+                                  prompt: Text(effectiveTransport?.kind == .ssm ? "optional with SSM" : "hostname or IP"))
+                    }
+                    TextField("Notes", text: $item.notes.orEmpty, axis: .vertical)
+                        .lineLimit(1...3)
+                }
+
+                transportSection
+
+                Section(item.type == .folder ? "Defaults for items inside" : "Login") {
+                    TextField("User", text: $item.settings.user.orEmpty, prompt: prompt(inherited.user))
+                    TextField("Port", text: $item.settings.port.asText,
+                              prompt: prompt(inherited.port.map(String.init), fallback: String(item.type.defaultPort)))
+                    Picker("Credential", selection: $item.settings.credential) {
+                        Text(inheritLabel(document?.credential(withID: inherited.credential)?.name)).tag(String?.none)
+                        ForEach(document?.credentials ?? []) { cred in
+                            Text(cred.name).tag(Optional(cred.id))
+                        }
+                    }
+                }
+
+                Section("AWS") {
+                    TextField("Profile", text: awsBinding(\.profile), prompt: prompt(inherited.aws?.profile, fallback: "default"))
+                    TextField("Region", text: awsBinding(\.region), prompt: prompt(inherited.aws?.region, fallback: "from profile"))
+                }
+
+                if item.type == .ssh || item.type == .folder {
+                    Section("Terminal") {
+                        Picker("Open in", selection: $item.settings.terminal) {
+                            Text(inheritLabel(inherited.terminal.map(terminalName))).tag(TerminalApp?.none)
+                            ForEach(TerminalApp.allCases, id: \.self) { Text(terminalName($0)).tag(Optional($0)) }
+                        }
+                    }
+                }
+
+                if item.type == .tunnel {
+                    tunnelSection
+                }
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                if let error = validationError {
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(isNew ? "Create" : "Save") {
+                    model.commit(item, ref: ref, isNew: isNew)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(validationError != nil)
+            }
+            .padding()
+        }
+        .frame(width: 560, height: 640)
+    }
+
+    private var transportChoice: Binding<TransportChoice> {
+        Binding(
+            get: {
+                switch item.settings.transport?.kind {
+                case nil: return .inherit
+                case .direct: return .direct
+                case .sshJump: return .sshJump
+                case .ssm: return .ssm
+                }
+            },
+            set: { choice in
+                let old = item.settings.transport
+                switch choice {
+                case .inherit: item.settings.transport = nil
+                case .direct: item.settings.transport = Transport(kind: .direct)
+                case .sshJump: item.settings.transport = Transport(kind: .sshJump, jumpHost: old?.jumpHost)
+                case .ssm: item.settings.transport = Transport(kind: .ssm, target: old?.target, ssmMode: old?.ssmMode ?? .ssh)
+                }
+            }
+        )
+    }
+
+    private func transportBinding<T>(_ keyPath: WritableKeyPath<Transport, T?>) -> Binding<T?> {
+        Binding(
+            get: { item.settings.transport?[keyPath: keyPath] },
+            set: { value in
+                var transport = item.settings.transport ?? inherited.transport ?? Transport(kind: .direct)
+                transport[keyPath: keyPath] = value
+                item.settings.transport = transport
+            }
+        )
+    }
+
+    private var transportSection: some View {
+        Section("Transport") {
+            Picker("Connect through", selection: transportChoice) {
+                ForEach(TransportChoice.allCases) { choice in
+                    Text(choice == .inherit ? inheritLabel(transportText(inherited.transport, type: .ssh)) : choice.label)
+                        .tag(choice)
+                }
+            }
+            switch effectiveTransport?.kind ?? .direct {
+            case .direct:
+                EmptyView()
+            case .sshJump:
+                TextField("Jump host", text: transportBinding(\.jumpHost).orEmpty, prompt: Text("user@bastion:22"))
+            case .ssm:
+                TextField("Target instance", text: transportBinding(\.target).orEmpty, prompt: Text("i-0123456789abcdef0"))
+                if item.type == .ssh || item.type == .folder {
+                    Picker("SSM mode", selection: transportBinding(\.ssmMode)) {
+                        Text("SSH over SSM").tag(Optional(SSMMode.ssh))
+                        Text("Session Manager shell").tag(Optional(SSMMode.shell))
+                    }
+                }
+                Text("Uses the AWS CLI and session-manager-plugin from your PATH. MeiConnect will bundle the plugin in a later milestone.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var tunnelSection: some View {
+        Section("Tunnel") {
+            Picker("Kind", selection: Binding(
+                get: { item.tunnel?.mode ?? .ssmPort },
+                set: { mode in
+                    var spec = item.tunnel ?? TunnelSpec(mode: mode)
+                    spec.mode = mode
+                    item.tunnel = spec
+                })) {
+                Text("SSH local (-L)").tag(TunnelMode.sshLocal)
+                Text("SSH remote (-R)").tag(TunnelMode.sshRemote)
+                Text("SSH dynamic SOCKS (-D)").tag(TunnelMode.sshDynamic)
+                Text("SSM port forward").tag(TunnelMode.ssmPort)
+                Text("SSM to remote host").tag(TunnelMode.ssmRemoteHost)
+            }
+            TextField("Local port", text: tunnelBinding(\.localPort).asText)
+            TextField("Remote host", text: tunnelBinding(\.remoteHost).orEmpty)
+            TextField("Remote port", text: tunnelBinding(\.remotePort).asText)
+            Toggle("Start automatically when needed", isOn: Binding(
+                get: { item.tunnel?.autoStart ?? false },
+                set: { value in
+                    var spec = item.tunnel ?? TunnelSpec(mode: .ssmPort)
+                    spec.autoStart = value
+                    item.tunnel = spec
+                }))
+        }
+    }
+
+    private func tunnelBinding<T>(_ keyPath: WritableKeyPath<TunnelSpec, T?>) -> Binding<T?> {
+        Binding(
+            get: { item.tunnel?[keyPath: keyPath] },
+            set: { value in
+                var spec = item.tunnel ?? TunnelSpec(mode: .ssmPort)
+                spec[keyPath: keyPath] = value
+                item.tunnel = spec
+            }
+        )
+    }
+
+    private func awsBinding(_ keyPath: WritableKeyPath<AWSSettings, String?>) -> Binding<String> {
+        Binding<String>(
+            get: { item.settings.aws?[keyPath: keyPath] ?? "" },
+            set: { text in
+                var aws = item.settings.aws ?? AWSSettings()
+                aws[keyPath: keyPath] = text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : text
+                item.settings.aws = (aws.profile == nil && aws.region == nil) ? nil : aws
+            }
+        )
+    }
+
+    private var validationError: String? {
+        if item.name.trimmingCharacters(in: .whitespaces).isEmpty { return "Name is required" }
+        guard item.type.isConnection else { return nil }
+        let kind = effectiveTransport?.kind ?? .direct
+        if kind == .ssm {
+            let target = effectiveTransport?.target ?? item.host
+            if (target ?? "").isEmpty { return "SSM needs a target instance" }
+        } else if (item.host ?? "").isEmpty {
+            return "Host is required"
+        }
+        return nil
+    }
+
+    private func prompt(_ inheritedValue: String?, fallback: String? = nil) -> Text {
+        if let inheritedValue { return Text("\(inheritedValue) (inherited)") }
+        return Text(fallback ?? "")
+    }
+
+    private func inheritLabel(_ value: String?) -> String {
+        value.map { "Inherit (\($0))" } ?? "Inherit"
+    }
+
+    private func terminalName(_ app: TerminalApp) -> String {
+        app == .iterm2 ? "iTerm2" : "Built-in terminal"
+    }
+}
+
+// MARK: - Document editor
+
+struct DocumentEditorView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let documentID: String
+    @State private var name = ""
+    @State private var settings = ItemSettings()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section("Document") {
+                    TextField("Name", text: $name)
+                    if let url = model.document(id: documentID)?.url {
+                        LabeledContent("File", value: url.path)
+                    }
+                }
+                Section("Defaults for every connection") {
+                    TextField("User", text: $settings.user.orEmpty)
+                    TextField("AWS profile", text: Binding(
+                        get: { settings.aws?.profile ?? "" },
+                        set: { settings.aws = AWSSettings(profile: $0.isEmpty ? nil : $0, region: settings.aws?.region) }))
+                    TextField("AWS region", text: Binding(
+                        get: { settings.aws?.region ?? "" },
+                        set: { settings.aws = AWSSettings(profile: settings.aws?.profile, region: $0.isEmpty ? nil : $0) }))
+                    Picker("Credential", selection: $settings.credential) {
+                        Text("None").tag(String?.none)
+                        ForEach(model.document(id: documentID)?.document.credentials ?? []) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                    Picker("Terminal", selection: $settings.terminal) {
+                        Text("App default").tag(TerminalApp?.none)
+                        Text("iTerm2").tag(Optional(TerminalApp.iterm2))
+                        Text("Built-in terminal").tag(Optional(TerminalApp.builtin))
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    model.mutate(documentID) { doc in
+                        doc.name = name
+                        doc.settings = settings
+                    }
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.isEmpty)
+            }
+            .padding()
+        }
+        .frame(width: 520, height: 460)
+        .onAppear {
+            if let doc = model.document(id: documentID)?.document {
+                name = doc.name
+                settings = doc.settings
+            }
+        }
+    }
+}
+
+// MARK: - Credentials
+
+struct CredentialsEditorView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let documentID: String
+    @State private var selection: String?
+    @State private var draft = Credential(name: "", kind: .password)
+    @State private var secret = ""
+    @State private var hasStoredSecret = false
+
+    private var credentials: [Credential] { model.document(id: documentID)?.document.credentials ?? [] }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HSplitView {
+                List(selection: $selection) {
+                    ForEach(credentials) { cred in
+                        Label(cred.name, systemImage: cred.kind == .sshKey ? "key" : "lock")
+                            .tag(Optional(cred.id))
+                    }
+                }
+                .frame(minWidth: 180, maxWidth: 220)
+
+                Form {
+                    TextField("Name", text: $draft.name)
+                    Picker("Kind", selection: $draft.kind) {
+                        Text("Password").tag(CredentialKind.password)
+                        Text("SSH key").tag(CredentialKind.sshKey)
+                    }
+                    TextField("Username", text: $draft.username.orEmpty)
+                    if draft.kind == .sshKey {
+                        HStack {
+                            TextField("Private key", text: $draft.keyPath.orEmpty, prompt: Text("~/.ssh/id_ed25519"))
+                            Button("Choose…") { chooseKey() }
+                        }
+                    }
+                    SecureField(draft.kind == .sshKey ? "Key passphrase" : "Password", text: $secret,
+                                prompt: Text(hasStoredSecret ? "stored in Keychain (type to replace)" : "optional"))
+                    Text("Secrets are stored in your macOS Keychain, never in the document file.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .formStyle(.grouped)
+                .frame(minWidth: 340)
+            }
+            HStack {
+                Button("New") { startNew() }
+                Button("Delete", role: .destructive) { deleteSelected() }
+                    .disabled(selection == nil)
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save Credential") { saveDraft() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(draft.name.isEmpty)
+            }
+            .padding()
+        }
+        .frame(width: 640, height: 420)
+        .onChange(of: selection) { _, id in load(id) }
+        .onAppear { selection = credentials.first?.id; load(selection) }
+    }
+
+    private func load(_ id: String?) {
+        secret = ""
+        if let id, let cred = credentials.first(where: { $0.id == id }) {
+            draft = cred
+            hasStoredSecret = cred.secretRef.map(Keychain.exists(account:)) ?? false
+        } else {
+            startNew()
+        }
+    }
+
+    private func startNew() {
+        selection = nil
+        draft = Credential(name: "", kind: .password)
+        secret = ""
+        hasStoredSecret = false
+    }
+
+    private func saveDraft() {
+        var cred = draft
+        if !secret.isEmpty {
+            let ref = cred.secretRef ?? "cred-\(cred.id)"
+            do {
+                try Keychain.save(secret, account: ref)
+                cred.secretRef = ref
+            } catch {
+                model.alertMessage = "Could not save to the Keychain: \(error.localizedDescription)"
+                return
+            }
+        }
+        model.mutate(documentID) { doc in
+            if let index = doc.credentials.firstIndex(where: { $0.id == cred.id }) {
+                doc.credentials[index] = cred
+            } else {
+                doc.credentials.append(cred)
+            }
+        }
+        selection = cred.id
+        load(cred.id)
+    }
+
+    private func deleteSelected() {
+        guard let id = selection, let cred = credentials.first(where: { $0.id == id }) else { return }
+        if let ref = cred.secretRef { Keychain.delete(account: ref) }
+        model.mutate(documentID) { $0.credentials.removeAll { $0.id == id } }
+        startNew()
+    }
+
+    private func chooseKey() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
+        panel.showsHiddenFiles = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        draft.keyPath = url.path.hasPrefix(home) ? "~" + url.path.dropFirst(home.count) : url.path
+    }
+}

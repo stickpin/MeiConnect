@@ -1,0 +1,216 @@
+import AppKit
+import MeiConnectCore
+import SwiftTerm
+import SwiftUI
+
+struct SessionAreaView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let sessions = model.sessions
+        VStack(spacing: 0) {
+            if !sessions.tabs.isEmpty {
+                TabStrip()
+                Divider()
+            }
+            ZStack {
+                if sessions.tabs.isEmpty {
+                    EmptyStateView()
+                }
+                // Every terminal stays in the view tree so its process keeps running while hidden.
+                ForEach(sessions.tabs) { tab in
+                    content(for: tab)
+                        .opacity(tab.id == sessions.activeTabID ? 1 : 0)
+                        .allowsHitTesting(tab.id == sessions.activeTabID)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func content(for tab: SessionTab) -> some View {
+        switch tab.kind {
+        case .terminal:
+            if let view = model.sessions.terminalView(for: tab.id) {
+                TerminalHost(view: view, isActive: tab.id == model.sessions.activeTabID)
+            }
+        case .dashboard(let documentID, let folderID):
+            DashboardView(documentID: documentID, folderID: folderID)
+        case .notice(let text):
+            VStack(spacing: 12) {
+                Image(systemName: "hammer")
+                    .font(.system(size: 34))
+                    .foregroundStyle(.secondary)
+                Text(tab.title).font(.title3.weight(.semibold))
+                Text(text)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+struct TabStrip: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let sessions = model.sessions
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(sessions.tabs) { tab in
+                    let active = tab.id == sessions.activeTabID
+                    HStack(spacing: 6) {
+                        TypeBadge(text: tab.badge, color: badgeColor(tab.badge))
+                        Text(tab.title)
+                            .fontWeight(active ? .semibold : .regular)
+                            .foregroundStyle(tab.isRunning ? .primary : .secondary)
+                        Button {
+                            sessions.close(tab.id)
+                        } label: {
+                            Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Close tab")
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(active ? Color(nsColor: .controlBackgroundColor) : Color.clear,
+                                in: UnevenRoundedRectangle(topLeadingRadius: 7, topTrailingRadius: 7))
+                    .contentShape(Rectangle())
+                    .onTapGesture { sessions.activeTabID = tab.id }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func badgeColor(_ badge: String) -> Color {
+        switch badge {
+        case "SSH": return .green
+        case "RDP": return .blue
+        case "SFTP": return .orange
+        case "TUN": return .pink
+        default: return .purple
+        }
+    }
+}
+
+/// Hosts a SwiftTerm view that the session store owns, so switching tabs never restarts it.
+struct TerminalHost: NSViewRepresentable {
+    let view: LocalProcessTerminalView
+    let isActive: Bool
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        attach(to: container)
+        return container
+    }
+
+    func updateNSView(_ container: NSView, context: Context) {
+        if view.superview !== container { attach(to: container) }
+        if isActive {
+            DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        }
+    }
+
+    private func attach(to container: NSView) {
+        view.removeFromSuperview()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 6),
+            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            view.topAnchor.constraint(equalTo: container.topAnchor, constant: 4),
+            view.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+    }
+}
+
+struct EmptyStateView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .font(.system(size: 40))
+                .foregroundStyle(.secondary)
+            Text("No open sessions").font(.title3.weight(.semibold))
+            Text("Double-click a connection, or select it and press ⌘↩.")
+                .foregroundStyle(.secondary)
+            if model.sessions.defaultTerminal == .iterm2 {
+                Text(SessionStore.isITerm2Installed
+                     ? "SSH sessions open in iTerm2. RDP and SFTP open here."
+                     : "iTerm2 is not installed, so SSH sessions open in a tab here.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct DashboardView: View {
+    @Environment(AppModel.self) private var model
+    let documentID: String
+    let folderID: String
+    @State private var selected = Set<Item.ID>()
+
+    var body: some View {
+        let doc = model.document(id: documentID)?.document
+        let folder = doc?.item(withID: folderID)
+        let rows = folder?.children ?? []
+        VStack(alignment: .leading, spacing: 12) {
+            Text(folder?.name ?? "Folder").font(.title2.weight(.semibold))
+            if let doc {
+                let s = doc.effectiveSettings(for: folderID)
+                Text(summary(s)).foregroundStyle(.secondary)
+            }
+            Table(rows, selection: $selected) {
+                TableColumn("Name") { item in
+                    ItemRow(item: item, viaSSM: false)
+                }
+                TableColumn("Transport") { item in
+                    Text(transportText(doc?.effectiveSettings(for: item.id).transport, type: item.type))
+                }
+                TableColumn("Target") { item in
+                    Text(target(item, doc: doc)).font(.system(.body, design: .monospaced))
+                }
+            }
+            .contextMenu(forSelectionType: Item.ID.self) { _ in
+                EmptyView()
+            } primaryAction: { ids in
+                // Double-click connects, like the sidebar.
+                if let id = ids.first { model.connect(NodeRef(documentID: documentID, itemID: id)) }
+            }
+        }
+        .padding(20)
+    }
+
+    private func summary(_ s: ItemSettings) -> String {
+        var parts: [String] = []
+        if let profile = s.aws?.profile { parts.append("AWS profile \(profile)") }
+        if let region = s.aws?.region { parts.append("region \(region)") }
+        if let user = s.user { parts.append("user \(user)") }
+        return parts.isEmpty ? "Folder" : "Inherits " + parts.joined(separator: ", ")
+    }
+
+    private func target(_ item: Item, doc: MeiDocument?) -> String {
+        let transport = doc?.effectiveSettings(for: item.id).transport
+        if transport?.kind == .ssm { return transport?.target ?? item.host ?? "" }
+        return item.host ?? ""
+    }
+}
+
+func transportText(_ transport: Transport?, type: ItemType) -> String {
+    guard type != .folder else { return "" }
+    switch transport?.kind ?? .direct {
+    case .direct: return "Direct"
+    case .sshJump: return "SSH jump host" + (transport?.jumpHost.map { " \($0)" } ?? "")
+    case .ssm: return (transport?.ssmMode ?? .ssh) == .shell ? "AWS SSM shell" : "AWS SSM (SSH over SSM)"
+    }
+}
