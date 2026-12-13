@@ -1,53 +1,65 @@
 import AppKit
 import SwiftUI
 
-/// Adjusts the hosting window when the toolbar is hidden: no title text, a transparent
-/// title bar, and content that may run up under it. Also reports full-screen changes.
+/// Shows or hides the window's toolbar the standard macOS way.
+///
+/// Hidden, a normal window keeps a slim title bar with just the window buttons, above the
+/// tab bar. In full screen macOS removes that title bar, so the tab bar is at the very top,
+/// and slides it down with the menu bar when the pointer reaches the top edge.
+///
+/// SwiftUI's `.toolbar(.hidden, for: .windowToolbar)` is not used, because it treats the
+/// title bar as part of the toolbar.
 struct WindowChrome: NSViewRepresentable {
     let showToolbar: Bool
-    @Binding var isFullScreen: Bool
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async { context.coordinator.attach(to: view.window, chrome: self) }
-        return view
+    func makeNSView(context: Context) -> ChromeView { ChromeView() }
+
+    func updateNSView(_ view: ChromeView, context: Context) {
+        view.showToolbar = showToolbar
     }
 
-    func updateNSView(_ view: NSView, context: Context) {
-        DispatchQueue.main.async { context.coordinator.attach(to: view.window, chrome: self) }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    final class Coordinator {
-        private weak var window: NSWindow?
+    final class ChromeView: NSView {
+        var showToolbar = true {
+            didSet { scheduleApply() }
+        }
+        /// Whether SwiftUI gave the window full-size content, to restore with the toolbar.
+        private var hadFullSizeContent: Bool?
         private var observers: [NSObjectProtocol] = []
-        private var chrome: WindowChrome?
 
-        func attach(to window: NSWindow?, chrome: WindowChrome) {
-            self.chrome = chrome
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
             guard let window else { return }
-            if self.window !== window {
-                self.window = window
-                observers.forEach(NotificationCenter.default.removeObserver)
-                observers = [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification].map { name in
-                    NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                        self?.apply()
-                    }
+            hadFullSizeContent = window.styleMask.contains(.fullSizeContentView)
+            observers = [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification].map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    self?.scheduleApply()
                 }
             }
-            apply()
+            scheduleApply()
+        }
+
+        /// Waits for the current update to finish: changing the window during it would lay
+        /// the views out again from inside their own layout.
+        private func scheduleApply() {
+            DispatchQueue.main.async { [weak self] in self?.apply() }
         }
 
         private func apply() {
-            guard let window, let chrome else { return }
-            let hidden = !chrome.showToolbar
-            window.titleVisibility = hidden ? .hidden : .visible
-            window.titlebarAppearsTransparent = hidden
-            if hidden { window.styleMask.insert(.fullSizeContentView) } else { window.styleMask.remove(.fullSizeContentView) }
-            window.toolbar?.isVisible = chrome.showToolbar
-            let fullScreen = window.styleMask.contains(.fullScreen)
-            if chrome.isFullScreen != fullScreen { chrome.isFullScreen = fullScreen }
+            guard let window else { return }
+            let frame = window.frame
+            window.toolbar?.isVisible = showToolbar
+            window.titleVisibility = showToolbar ? .visible : .hidden
+            // Content must sit below the title bar, not run up under it.
+            let fullSize = showToolbar && hadFullSizeContent == true
+            if window.styleMask.contains(.fullSizeContentView) != fullSize {
+                if fullSize { window.styleMask.insert(.fullSizeContentView) } else { window.styleMask.remove(.fullSizeContentView) }
+            }
+            // These changes keep the content's size and resize the window; keep the window's size instead.
+            if !window.styleMask.contains(.fullScreen), window.frame != frame {
+                window.setFrame(frame, display: true)
+            }
         }
 
         deinit { observers.forEach(NotificationCenter.default.removeObserver) }

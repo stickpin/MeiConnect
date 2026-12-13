@@ -41,7 +41,7 @@ struct MeiConnectApp: App {
             }
             // Replaces the system item so the choice is saved between launches.
             CommandGroup(replacing: .toolbar) {
-                Button(model.showToolbar ? "Hide Toolbar in Full Screen" : "Show Toolbar in Full Screen") { model.showToolbar.toggle() }
+                Button(model.showToolbar ? "Hide Toolbar" : "Show Toolbar") { model.showToolbar.toggle() }
                     .keyboardShortcut("t", modifiers: [.command, .option])
             }
             CommandGroup(after: .sidebar) {
