@@ -32,7 +32,7 @@ jobs:
 
       - name: Build app
         run: |
-          set -o pipefail
+          status=0
           xcodebuild \
             -project MeiConnect.xcodeproj \
             -scheme MeiConnect \
@@ -42,8 +42,9 @@ jobs:
             -skipPackagePluginValidation -skipMacroValidation \
             ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_IDENTITY=- \
-            build | tee build.log | grep -E "error:|warning: unused|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/Build/Products/Release/MeiConnect.app
+            build > build.log 2>&1 || status=$?
+          grep -E "error:|BUILD (SUCCEEDED|FAILED)" build.log || true
+          exit $status
 
       - name: Package
         run: |
@@ -60,6 +61,6 @@ jobs:
         if: failure()
         run: |
           test -f build.log || exit 0
-          grep -n -iE "error|failed" build.log | grep -v "^.*-Werror" | head -120 || true
+          grep -n -E "error|Undefined symbols|ld: |failed with|\(in target" build.log | grep -v -- "-Werror" | head -150 || true
           echo "----- last 80 lines -----"
           tail -80 build.log
