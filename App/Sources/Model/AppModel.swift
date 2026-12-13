@@ -120,8 +120,8 @@ final class AppModel {
 
     @ObservationIgnored private var closeTabMonitor: Any?
 
-    /// ⌘W closes the active tab, like RoyalTSX, instead of the whole window. With no tab
-    /// open, or in Settings and sheets, ⌘W keeps its usual meaning.
+    /// ⌘W closes the active tab, like RoyalTSX, and never the main window (only ⌘Q quits).
+    /// In Settings and sheets, ⌘W keeps its usual meaning.
     private func installCloseTabShortcut() {
         closeTabMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self,
@@ -129,10 +129,9 @@ final class AppModel {
                   event.charactersIgnoringModifiers?.lowercased() == "w",
                   let window = event.window, window.sheetParent == nil, !(window is NSPanel),
                   window.attachedSheet == nil,
-                  window.identifier?.rawValue.contains("Settings") != true,
-                  let id = self.sessions.activeTabID
+                  window.identifier?.rawValue.contains("Settings") != true
             else { return event }
-            self.sessions.close(id)
+            if let id = self.sessions.activeTabID { self.sessions.close(id) }
             return nil
         }
     }
