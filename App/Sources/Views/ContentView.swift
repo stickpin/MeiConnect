@@ -9,6 +9,8 @@ struct ContentView: View {
 
     private let sidebarWidth: CGFloat = 290
 
+    private var toolbarVisible: Bool { model.showToolbar || !isFullScreen }
+
     var body: some View {
         @Bindable var model = model
         HStack(spacing: 0) {
@@ -44,11 +46,12 @@ struct ContentView: View {
                 .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
         }
         .toolbar { toolbarContent }
-        .toolbar(model.showToolbar ? .visible : .hidden, for: .windowToolbar)
+        // Like RoyalTSX, hiding the toolbar applies to full screen only; a normal window keeps it.
+        .toolbar(toolbarVisible ? .visible : .hidden, for: .windowToolbar)
         // Without a toolbar, full screen gives the whole height to the tabs; macOS shows the
         // menu bar and window buttons when the pointer reaches the top edge.
-        .ignoresSafeArea(.container, edges: !model.showToolbar && isFullScreen ? .top : [])
-        .background(WindowChrome(showToolbar: model.showToolbar, isFullScreen: $isFullScreen))
+        .ignoresSafeArea(.container, edges: toolbarVisible ? [] : .top)
+        .background(WindowChrome(showToolbar: toolbarVisible, isFullScreen: $isFullScreen))
         .sheet(item: $model.editor) { request in
             EditorSheet(request: request)
                 .environment(model)
