@@ -90,6 +90,16 @@ final class SessionStore {
         didSet { UserDefaults.standard.set(defaultTerminal.rawValue, forKey: "defaultTerminal") }
     }
 
+    /// Used by new sessions, and applied to the open ones when it changes.
+    var terminalFont = TerminalFont.load() {
+        didSet {
+            guard terminalFont != oldValue else { return }
+            terminalFont.save()
+            let font = terminalFont.nsFont
+            terminals.values.forEach { $0.font = font }
+        }
+    }
+
     @ObservationIgnored private var terminals: [UUID: LocalProcessTerminalView] = [:]
     @ObservationIgnored private var delegates: [UUID: TerminalDelegate] = [:]
     private var tunnelRuns: [UUID: TunnelRun] = [:]
@@ -287,8 +297,9 @@ final class SessionStore {
     private func openBuiltinTerminal(_ command: TerminalCommand, item: Item) {
         var tab = SessionTab(title: item.name, type: .ssh, kind: .terminal)
         tab.itemID = item.id
-        let view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
-        view.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let view = SessionTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        view.font = terminalFont.nsFont
+        view.getTerminal().setCursorStyle(.steadyBlock)
         view.nativeBackgroundColor = NSColor(calibratedWhite: 0.07, alpha: 1)
         view.nativeForegroundColor = NSColor(calibratedWhite: 0.88, alpha: 1)
         let delegate = TerminalDelegate(tabID: tab.id, store: self)
