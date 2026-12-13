@@ -95,6 +95,7 @@ final class AppModel {
         if navigationMode == .hidden {
             navigationMode = NavigationMode(rawValue: UserDefaults.standard.string(forKey: "lastVisibleNavigationMode") ?? "") ?? .shown
         } else {
+            UserDefaults.standard.set(navigationMode.rawValue, forKey: "lastVisibleNavigationMode")
             navigationMode = .hidden
         }
     }
