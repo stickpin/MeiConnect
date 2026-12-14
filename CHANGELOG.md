@@ -2,9 +2,10 @@
 
 Each section is also the release note that the app shows for an update.
 
-## Unreleased
+## 1.2
 
 - The connections list is rebuilt on macOS's own outline list: right-click works on every row and always on the row under the pointer, and dragging follows the usual macOS rules.
+- No more empty line at the end of the right-click menu.
 - When an SSH connection over AWS SSM ends before the server answers, the terminal shows what Amazon's plugin said about it.
 
 ## 1.1

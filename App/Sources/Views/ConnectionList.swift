@@ -122,6 +122,8 @@ final class ListController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         outline.onReturn = { [weak self] in self?.open(row: self?.outline.selectedRow ?? -1) }
         outline.menu = NSMenu()
         outline.menu?.autoenablesItems = false
+        // Otherwise macOS adds its Services at the end, or only a line when there are none.
+        outline.menu?.allowsContextMenuPlugIns = false
         outline.menu?.delegate = self
         outline.registerForDraggedTypes([Self.dragType])
         outline.setDraggingSourceOperationMask(.move, forLocal: true)
@@ -270,6 +272,11 @@ final class ListController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.items = list.menu((outline.item(atRow: outline.clickedRow) as? Node)?.row)
+    }
+
+    /// No line without anything below it.
+    func menuWillOpen(_ menu: NSMenu) {
+        while let last = menu.items.last, last.isSeparatorItem { menu.removeItem(last) }
     }
 
     // MARK: - Dragging
