@@ -9,4 +9,4 @@
 5. **Embedded RDP** with FreeRDP, directly or through SSH and SSM tunnels. Done: picture, input,
    text clipboard, resizing, shared folders. Open: sound, copying files, several screens, RD Gateway.
 6. **Full-screen floating panel** over terminals and RDP, and updates from within the app. Done.
-   Open: **RoyalTSX import** (`.rtsz`), `~/.ssh/config` import, notarization.
+   RoyalTSX import (`.rtsz`) is done. Open: `~/.ssh/config` import, notarization.

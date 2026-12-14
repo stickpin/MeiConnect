@@ -54,10 +54,10 @@ final class DocumentTests: XCTestCase {
         XCTAssertTrue(doc.update(renamed))
         XCTAssertEqual(doc.item(withID: childID)?.name, "web-renamed")
 
-        XCTAssertTrue(doc.move(id: new.id, into: nil))
+        XCTAssertTrue(doc.move(id: new.id, to: .bottom))
         XCTAssertEqual(doc.path(to: new.id)?.count, 1)
 
-        XCTAssertFalse(doc.move(id: folderID, into: folderID), "a folder cannot move into itself")
+        XCTAssertFalse(doc.move(id: folderID, to: .into(folderID)), "a folder cannot move into itself")
         XCTAssertNotNil(doc.item(withID: folderID))
 
         XCTAssertEqual(doc.remove(id: childID)?.name, "web-renamed")
@@ -115,10 +115,10 @@ final class DocumentTests: XCTestCase {
         let a = Item(id: "a", type: .ssh, name: "a"), b = Item(id: "b", type: .ssh, name: "b")
         let before = MeiDocument(name: "T", items: [Item(id: "f", type: .folder, name: "F", children: [a, b]), Item(id: "x", type: .ssh, name: "x"), Item(id: "y", type: .ssh, name: "y")])
         var doc = before
-        XCTAssertFalse(doc.move(id: "a", into: "f"))
-        XCTAssertFalse(doc.move(id: "x", into: nil))
+        XCTAssertFalse(doc.move(id: "a", to: .into("f")))
+        XCTAssertFalse(doc.move(id: "x", to: .after("x")))
         XCTAssertEqual(doc, before)
-        XCTAssertTrue(doc.move(id: "a", into: nil))
+        XCTAssertTrue(doc.move(id: "a", to: .bottom))
         XCTAssertEqual(doc.items.map(\.id), ["f", "x", "y", "a"])
     }
 

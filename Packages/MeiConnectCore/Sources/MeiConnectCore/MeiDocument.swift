@@ -147,15 +147,43 @@ public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
         Self.remove(&items, id: id)
     }
 
-    /// Moves the item with `id` into the folder `folderID` (nil = top level).
-    /// An item that is already there keeps its place.
+    /// Moves the item with `id` to `place`. An item that is dropped into the folder it is
+    /// already in keeps its place. A folder cannot go into itself.
     @discardableResult
-    public mutating func move(id: String, into folderID: String?) -> Bool {
-        if let folderID, let path = path(to: folderID), path.contains(where: { $0.id == id }) { return false }
-        guard let current = path(to: id), current.dropLast().last?.id != folderID,
-              let item = remove(id: id) else { return false }
-        if insert(item, into: folderID) { return true }
-        items.append(item)
+    public mutating func move(id: String, to place: DropPlace) -> Bool {
+        guard canMove(id: id, to: place), let current = path(to: id) else { return false }
+        if case .into(let folderID) = place, current.dropLast().last?.id == folderID { return false }
+        guard let item = remove(id: id) else { return false }
+        switch place {
+        case .into(let folderID): insert(item, into: folderID)
+        case .before(let sibling): Self.insert(item, next: sibling, offset: 0, in: &items)
+        case .after(let sibling): Self.insert(item, next: sibling, offset: 1, in: &items)
+        case .top: items.insert(item, at: 0)
+        case .bottom: items.append(item)
+        }
+        return true
+    }
+
+    public func canMove(id: String, to place: DropPlace) -> Bool {
+        guard item(withID: id) != nil else { return false }
+        switch place {
+        case .top, .bottom: return true
+        case .into(let target), .before(let target), .after(let target):
+            guard let path = path(to: target), !path.contains(where: { $0.id == id }) else { return false }
+            if case .into = place { return path.last?.type == .folder }
+            return true
+        }
+    }
+
+    @discardableResult
+    private static func insert(_ item: Item, next sibling: String, offset: Int, in items: inout [Item]) -> Bool {
+        if let index = items.firstIndex(where: { $0.id == sibling }) {
+            items.insert(item, at: index + offset)
+            return true
+        }
+        for index in items.indices where items[index].children != nil {
+            if insert(item, next: sibling, offset: offset, in: &items[index].children!) { return true }
+        }
         return false
     }
 
@@ -174,6 +202,13 @@ public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
         }
         return nil
     }
+}
+
+/// Where a dragged item goes. The ids are those of a folder or of the item next to it.
+public enum DropPlace: Hashable, Sendable {
+    case into(String), before(String), after(String)
+    /// The document's top level, as its first or last item.
+    case top, bottom
 }
 
 public enum DocumentError: Error, Equatable, CustomStringConvertible {

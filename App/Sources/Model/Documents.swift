@@ -131,13 +131,14 @@ extension AppModel {
         listDocument(url)
     }
 
-    func newDocument(at url: URL) {
+    func newDocument(at url: URL, content: MeiDocument? = nil) {
         let url = url.standardizedFileURL
         guard !isListed(url) else {
             alertMessage = "\(url.lastPathComponent) is already in the list. Close it first, or choose another name."
             return
         }
-        let doc = MeiDocument(name: url.deletingPathExtension().lastPathComponent)
+        var doc = content ?? MeiDocument(name: "")
+        doc.name = url.deletingPathExtension().lastPathComponent
         documents.append(OpenDocument(url: url, document: doc))
         guard save(doc.id) else {
             documents.removeAll { $0.id == doc.id }

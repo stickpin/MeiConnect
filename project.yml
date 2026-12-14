@@ -48,6 +48,9 @@ targets:
             UTTypeConformsTo: [public.json]
             UTTypeTagSpecification:
               public.filename-extension: [meiconnect]
+          - UTTypeIdentifier: app.meiconnect.item
+            UTTypeDescription: MeiConnect Item
+            UTTypeConformsTo: [public.data]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.meiconnect.MeiConnect

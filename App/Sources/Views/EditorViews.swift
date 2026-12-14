@@ -17,6 +17,8 @@ struct EditorSheet: View {
             ProtectionView(documentID: id)
         case .unlock(let closed):
             UnlockView(closed: closed)
+        case .royalImport(let royal):
+            RoyalImportView(royal: royal)
         }
     }
 }

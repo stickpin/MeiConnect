@@ -73,6 +73,7 @@ enum EditorRequest: Identifiable {
     case credentials(String)
     case protection(String)
     case unlock(ClosedDocument)
+    case royalImport(RoyalImport)
 
     var id: String {
         switch self {
@@ -81,6 +82,7 @@ enum EditorRequest: Identifiable {
         case .credentials(let id): return "cred-\(id)"
         case .protection(let id): return "lock-\(id)"
         case .unlock(let closed): return "unlock-\(closed.id)"
+        case .royalImport: return "royal-import"
         }
     }
 }
@@ -273,11 +275,29 @@ final class AppModel {
         mutate(ref.documentID) { _ = $0.insert(copy, into: path.dropLast().last?.id) }
     }
 
-    func move(_ tag: String, onto target: NodeRef) {
-        guard let source = NodeRef(tag: tag), let itemID = source.itemID,
-              source.documentID == target.documentID,
-              let folder = targetFolder(for: target) else { return }
-        mutate(source.documentID) { _ = $0.move(id: itemID, into: folder.folderID) }
+    func canMove(_ source: NodeRef, to place: DropPlace, in documentID: String) -> Bool {
+        guard let itemID = source.itemID, source.documentID == documentID else { return false }
+        return document(id: documentID)?.document.canMove(id: itemID, to: place) ?? false
+    }
+
+    func move(_ source: NodeRef, to place: DropPlace) {
+        guard let itemID = source.itemID, canMove(source, to: place, in: source.documentID) else { return }
+        mutate(source.documentID) { _ = $0.move(id: itemID, to: place) }
+    }
+
+    // MARK: - Royal TSX
+
+    /// Adds what was read to an open document, or makes a new one when `documentID` is nil.
+    func add(_ royal: RoyalImport, to documentID: String?) {
+        if let documentID {
+            mutate(documentID) { $0.add(royal, folderName: "Royal TSX import") }
+            if let folder = document(id: documentID)?.document.items.last {
+                setExpanded(folder.id, true)
+                selectionTag = NodeRef(documentID: documentID, itemID: folder.id).tag
+            }
+        } else {
+            FilePanels.newDocument(self, content: royal.document)
+        }
     }
 
     // MARK: - Connecting

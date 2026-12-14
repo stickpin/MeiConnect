@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 
 extension UTType {
     static let meiconnectDocument = UTType(exportedAs: "app.meiconnect.document", conformingTo: .json)
+    /// An item dragged within the connection list.
+    static let meiconnectItem = UTType(exportedAs: "app.meiconnect.item", conformingTo: .data)
 }
 
 struct MeiConnectApp: App {
@@ -39,6 +41,8 @@ struct MeiConnectApp: App {
                     Button("Clear Menu") { model.recentDocuments = [] }
                 }
                 .disabled(model.recentDocuments.isEmpty)
+                Button("Import from Royal TSX…") { FilePanels.importRoyal(model) }
+                    .disabled(model.editor != nil)
                 Divider()
                 Button("New SSH Connection") { model.beginNewItem(.ssh) }
                     .keyboardShortcut("t", modifiers: .command)
@@ -122,11 +126,24 @@ enum FilePanels {
         model.save(open.id, as: url)
     }
 
-    static func newDocument(_ model: AppModel) {
+    static func importRoyal(_ model: AppModel) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = ["rtsz", "rtsx"].compactMap { UTType(filenameExtension: $0) }
+        panel.message = "Choose a Royal TSX document. MeiConnect only reads it."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let royal = try RoyalImport(Data(contentsOf: url)) { FileManager.default.fileExists(atPath: $0) }
+            model.editor = .royalImport(royal)
+        } catch {
+            model.alertMessage = "\(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    static func newDocument(_ model: AppModel, content: MeiDocument? = nil) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.meiconnectDocument]
-        panel.nameFieldStringValue = "Connections.\(MeiDocument.fileExtension)"
+        panel.nameFieldStringValue = "\(content == nil ? "Connections" : "Royal TSX import").\(MeiDocument.fileExtension)"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        model.newDocument(at: url)
+        model.newDocument(at: url, content: content)
     }
 }

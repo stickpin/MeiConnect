@@ -62,6 +62,21 @@ they open again at the next start.
 
 The format is described in [docs/document-format.md](docs/document-format.md).
 
+## Import from Royal TSX
+
+**File > Import from Royal TSX…** reads a Royal TSX document (`.rtsz`) without changing it. It shows
+what it found before anything is imported, and puts it into a new document or into a new folder of
+an open one.
+
+- Imported: folders, SSH connections with their tunnels, Remote Desktop connections with clipboard
+  and shared folders, SFTP connections, credentials with user name and key file, descriptions and
+  plain-text notes. Connections that run `ssh <name>` become SSH connections to that name, so
+  `~/.ssh/config` still applies.
+- Passwords are encrypted in Royal TSX and can't be read. Type each one once under Credentials.
+- Not imported: serial, Telnet, FTP, TeamViewer and other kinds of connections, other commands,
+  gateways, extra SSH options, and Royal TSX's trash. The summary names what is left out.
+- A document that is encrypted with a password has to be saved without one in Royal TSX first.
+
 ## Folders and inherited settings
 
 Folders can hold connections and other folders. User, port, credential, transport, AWS profile and
@@ -70,6 +85,10 @@ empty comes from the nearest folder above it that sets it, and then from the doc
 
 The Properties panel (⌥⌘P) shows the settings that apply in the end, which of them are inherited,
 and the exact command that an SSH connection or a tunnel runs.
+
+Drag an item to move it. A line shows that it goes between two rows, a frame around a folder that it
+goes into that folder. Dropped on the document's name it becomes the first item, and below the list
+the last one, outside of all folders. Items can't be dragged to another document or while searching.
 
 ## Credentials
 
@@ -197,7 +216,7 @@ While a Remote Desktop session has the keyboard, the keys listed under
 - SFTP: connections can be created and saved, but not opened.
 - Starting a tunnel automatically: the switch is saved, but has no effect yet.
 - RDP: sound, copying files or pictures through the clipboard, several screens, and RD Gateway.
-- Importing from Royal TSX (`.rtsz`) and from `~/.ssh/config`.
+- Importing from `~/.ssh/config`.
 - Signing in to AWS SSO and choosing instances from a list.
 
 The plan is in [docs/roadmap.md](docs/roadmap.md), and what changed in each version is in
