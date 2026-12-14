@@ -35,6 +35,7 @@ struct ContentView: View {
                     .clipShape(PanelShape())
                     .overlay(PanelShape().strokeBorder(Color.primary.opacity(0.22)))
                     .shadow(color: .black.opacity(0.4), radius: 16, x: 4)
+                    .background(ClicksOutside { peeking = false })
                     .padding(.vertical, 10)
                     .padding(.leading, 2)
                     .transition(.move(edge: .leading).combined(with: .opacity))
@@ -64,7 +65,7 @@ struct ContentView: View {
             openTask?.cancel()
             peeking = false
         }
-        // Like in RoyalTSX, the panel stays open until it was used: a connection or an editor opens.
+        // Like in RoyalTSX, the panel stays open until a connection or an editor opens, or a click beside it.
         .onChange(of: model.connectCount) { _, _ in peeking = false }
         .onChange(of: model.editor != nil) { _, isEditing in if isEditing { peeking = false } }
         .onAppear { model.askForNextUnlock() }
@@ -111,6 +112,32 @@ struct ContentView: View {
             .help("Show properties (⌥⌘P)")
         }
     }
+}
+
+/// Reports clicks in the same window beside the view it is the background of. They still do what they always do.
+private struct ClicksOutside: NSViewRepresentable {
+    let action: () -> Void
+
+    final class Watcher: NSView {
+        var action: () -> Void = {}
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            monitor.map(NSEvent.removeMonitor)
+            monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                if let self, let window = self.window, event.window === window, window.attachedSheet == nil,
+                   !self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {
+                    DispatchQueue.main.async { self.action() }
+                }
+                return event
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Watcher { Watcher() }
+
+    func updateNSView(_ view: Watcher, context: Context) { view.action = action }
 }
 
 /// Menu items that create a new connection or folder near `ref`.

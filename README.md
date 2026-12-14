@@ -184,7 +184,7 @@ View > Navigation Panel has three modes:
 - **Show:** the panel stays beside the sessions.
 - **Auto-hide:** it slides in over the session when the pointer rests on the left edge of the
   window, also in full screen. Settings > Appearance sets the delay: 0.2, 0.5, 1 or 1.5 seconds.
-  It stays open until you open a connection or edit something.
+  It stays open until you open a connection, edit something or click beside it.
 - **Hide:** it stays away until you bring it back.
 
 The toolbar can be hidden with ⌥⌘T. Connections that are open have a filled icon and an eject
