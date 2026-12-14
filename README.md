@@ -1,7 +1,10 @@
-# MeiConnect
+<p align="center">
+  <img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png" width="128" height="128" alt="MeiConnect icon">
+</p>
 
-A connection manager for macOS: SSH, Remote Desktop, tunnels and AWS Session Manager connections
-in one tree, with every session in a tab.
+<h1 align="center">MeiConnect</h1>
+
+<p align="center">A connection manager for macOS: SSH, Remote Desktop, tunnels and AWS Session Manager connections in one tree, with every session in a tab.</p>
 
 - [Requirements](#requirements)
 - [Install and update](#install-and-update)
