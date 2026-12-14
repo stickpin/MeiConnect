@@ -1,7 +1,7 @@
 # MeiConnect
 
-A connection manager for macOS in the spirit of Royal TSX: SSH, Remote Desktop, tunnels and
-AWS Session Manager connections in one tree, with every session in a tab.
+A connection manager for macOS: SSH, Remote Desktop, tunnels and AWS Session Manager connections
+in one tree, with every session in a tab.
 
 - [Requirements](#requirements)
 - [Install and update](#install-and-update)
@@ -73,7 +73,7 @@ The format is described in [docs/document-format.md](docs/document-format.md).
 
 ## Import from Royal TSX
 
-**File > Import from Royal TSX…** reads a Royal TSX document (`.rtsz`) without changing it. It shows
+**File > Import from Royal TSX…** reads a `.rtsz` document without changing it. It shows
 what it found before anything is imported, and puts it into a new document or into a new folder of
 an open one.
 
@@ -83,11 +83,11 @@ an open one.
   `~/.ssh/config` still applies.
 - Saved credentials stay credentials. A user name or key that belongs to one connection goes into
   that connection.
-- Passwords are encrypted in Royal TSX and can't be read. Type them in the connection or under
+- Passwords are encrypted in the document and can't be read. Type them in the connection or under
   Credentials. Until then you are asked when you connect.
 - Not imported: serial, Telnet, FTP, TeamViewer and other kinds of connections, other commands,
-  gateways, extra SSH options, and Royal TSX's trash. The summary names what is left out.
-- A document that is encrypted with a password has to be saved without one in Royal TSX first.
+  gateways, extra SSH options, and the document's trash. The summary names what is left out.
+- A document that is encrypted with a password has to be saved without one first.
 
 ## Folders and inherited settings
 
