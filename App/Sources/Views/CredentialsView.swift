@@ -111,12 +111,14 @@ struct CredentialsEditorView: View {
             Form {
                 Section("General") {
                     TextField("Name", text: field(\.name), prompt: Text("such as Production admin")).focused($nameFocused)
-                    TextField("User name", text: field(\.username).orEmpty, prompt: Text("user or DOMAIN\\user"))
                 }
-                Section("Password") {
-                    SecureField("Password", text: $password, prompt: secretPrompt(hasStoredPassword))
-                    if hasStoredPassword {
-                        Button("Remove Stored Password", role: .destructive) { removePassword() }
+                Section("Credentials") {
+                    TextField("User name", text: field(\.username).orEmpty, prompt: Text("user or DOMAIN\\user"))
+                    HStack {
+                        SecureField("Password", text: $password, prompt: secretPrompt(hasStoredPassword))
+                        if hasStoredPassword {
+                            Button("Remove") { removePassword() }.help("Remove the stored password")
+                        }
                     }
                 }
                 Section {
@@ -127,10 +129,12 @@ struct CredentialsEditorView: View {
                     if keyIsMissing {
                         Label("This file does not exist.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                     }
-                    SecureField("Passphrase", text: $passphrase, prompt: secretPrompt(hasStoredPassphrase))
-                        .disabled(draft?.hasKey != true)
-                    if hasStoredPassphrase {
-                        Button("Remove Stored Passphrase", role: .destructive) { removePassphrase() }
+                    HStack {
+                        SecureField("Passphrase", text: $passphrase, prompt: secretPrompt(hasStoredPassphrase))
+                            .disabled(draft?.hasKey != true)
+                        if hasStoredPassphrase {
+                            Button("Remove") { removePassphrase() }.help("Remove the stored passphrase")
+                        }
                     }
                 } header: {
                     Text("SSH private key")
