@@ -2,6 +2,10 @@
 
 Each section is also the release note that the app shows for an update.
 
+## Unreleased
+
+- When an SSH connection over AWS SSM ends before the server answers, the terminal shows what Amazon's plugin said about it.
+
 ## 1.1
 
 - AWS Session Manager works without the AWS CLI. Amazon's plugin is inside the app, for Apple silicon and Intel.

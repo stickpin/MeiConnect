@@ -55,7 +55,8 @@ enum SSMHelper {
             env["AWS_SESSION_TOKEN"] = temporary.sessionToken
         }
         let host = AWSRequest(service: "ssm", region: region, headers: [:], body: Data()).host
-        let status = runPlugin(path, [responseKey, region, "StartSession", "", String(decoding: body, as: UTF8.self), "https://\(host)"], env)
+        let status = runPlugin(path, [responseKey, region, "StartSession", "", String(decoding: body, as: UTF8.self), "https://\(host)"], env,
+                               sshPort: session.documentName == "AWS-StartSSHSession" ? session.parameters["portNumber"] ?? "22" : nil)
         // Usually the session is over by now. If not, for example after a tunnel was stopped, AWS would keep it for 20 minutes.
         if let end = try? JSONSerialization.data(withJSONObject: ["SessionId": id]) {
             _ = call("TerminateSession", end, region: region, keys: keys, timeout: 5)
@@ -66,7 +67,9 @@ enum SSMHelper {
     // MARK: - The plugin
 
     /// Runs the plugin in this terminal and waits for it. Ctrl-C and the like are the plugin's business.
-    private static func runPlugin(_ path: String, _ arguments: [String], _ env: [String: String]) -> Int32 {
+    /// - Parameter sshPort: set when `ssh` reads the plugin's output. It would hide the plugin's messages,
+    ///   so they are repeated where the user sees them if no SSH server answers.
+    static func runPlugin(_ path: String, _ arguments: [String], _ env: [String: String], sshPort: String?) -> Int32 {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
@@ -78,20 +81,62 @@ enum SSMHelper {
         posix_spawn_file_actions_init(&files)
         defer { posix_spawn_file_actions_destroy(&files) }
         (0...2).forEach { _ = posix_spawn_file_actions_addinherit_np(&files, $0) }
+        var output: [Int32] = [-1, -1]
+        if sshPort != nil {
+            guard pipe(&output) == 0 else { return fail("The AWS SSM session could not be connected to ssh.") }
+            posix_spawn_file_actions_adddup2(&files, output[1], 1)
+        }
 
         for ignored in [SIGINT, SIGQUIT, SIGTSTP] { signal(ignored, SIG_IGN) }
         var argv = ([path] + arguments).map { strdup($0) } + [nil]
         var envp = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { (argv + envp).forEach { free($0) } }
         let error = posix_spawn(&plugin, path, &files, &attributes, &argv, &envp)
+        if sshPort != nil { close(output[1]) }
         guard error == 0 else { return fail("The Session Manager plugin did not start: \(String(cString: strerror(error)))") }
         for ending in [SIGTERM, SIGHUP] { signal(ending) { _ in if SSMHelper.plugin > 0 { kill(SSMHelper.plugin, SIGTERM) } } }
+
+        if let sshPort, let messages = passOn(output[0]) {
+            let text = messages.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            _ = fail((["The AWS SSM session ended before an SSH server answered on port \(sshPort) of the instance."] + text
+                + ["Check that SSH runs there on this port, or set SSM mode to “Session Manager shell”, which needs no SSH."]).joined(separator: "\r\n[MeiConnect] "))
+        }
 
         var status: Int32 = 0
         while waitpid(plugin, &status, 0) < 0, errno == EINTR {}
         plugin = 0
         let signalled = status & 0x7f
         return signalled == 0 ? (status >> 8) & 0xff : 128 + signalled
+    }
+
+    /// Copies the plugin's output to ssh until it ends.
+    /// - Returns: what came instead, when there was no greeting of an SSH server.
+    private static func passOn(_ input: Int32) -> String? {
+        signal(SIGPIPE, SIG_IGN)
+        defer { close(input) }
+        var start: Data? = Data()
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        while true {
+            let count = read(input, &buffer, buffer.count)
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else { break }
+            if start != nil {
+                start!.append(contentsOf: buffer[..<count])
+                if start!.range(of: Data("SSH-".utf8)) != nil || start!.count > 16_384 { start = nil }
+            }
+            var sent = 0
+            while sent < count {
+                let written = buffer[sent..<count].withUnsafeBytes { write(1, $0.baseAddress, $0.count) }
+                if written < 0, errno == EINTR { continue }
+                guard written > 0 else {
+                    // ssh is gone.
+                    if plugin > 0 { kill(plugin, SIGTERM) }
+                    return nil
+                }
+                sent += written
+            }
+        }
+        return start.map { String(decoding: $0, as: UTF8.self) }
     }
 
     // MARK: - AWS
