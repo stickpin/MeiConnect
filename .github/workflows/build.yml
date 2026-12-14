@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -24,6 +24,18 @@ jobs:
 
       - name: Test MeiConnectCore
         run: swift test --package-path Packages/MeiConnectCore
+
+      - name: Restore FreeRDP
+        id: freerdp-cache
+        uses: actions/cache@v4
+        with:
+          path: build/deps/freerdp
+          key: freerdp-${{ hashFiles('scripts/build-freerdp.sh') }}-arm64-x86_64
+
+      - name: Build FreeRDP
+        run: |
+          brew install cmake ninja pkgconf
+          FREERDP_ARCHS="arm64 x86_64" scripts/build-freerdp.sh
 
       - name: Generate Xcode project
         run: |
