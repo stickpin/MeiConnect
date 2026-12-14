@@ -158,9 +158,12 @@ struct ItemEditorView: View {
                              portPrompt: prompt(inherited.port.map(String.init), fallback: String(item.type.defaultPort)),
                              showsKey: item.type != .rdp || effectiveTransport?.kind == .sshJump || !login.wrappedValue.keyPath.isEmpty)
 
-                Section("AWS") {
-                    TextField("Profile", text: $item.settings.awsProfile.orEmpty, prompt: prompt(inherited.aws?.profile, fallback: "default"))
-                    TextField("Region", text: $item.settings.awsRegion.orEmpty, prompt: prompt(inherited.aws?.region, fallback: "from profile"))
+                // A folder's values are for the connections in it.
+                if item.type == .folder || item.usesAWS(with: effectiveTransport) {
+                    Section("AWS") {
+                        TextField("Profile", text: $item.settings.awsProfile.orEmpty, prompt: prompt(inherited.aws?.profile, fallback: "default"))
+                        TextField("Region", text: $item.settings.awsRegion.orEmpty, prompt: prompt(inherited.aws?.region, fallback: "from profile"))
+                    }
                 }
 
                 if item.type == .rdp {
@@ -389,7 +392,7 @@ struct ItemEditorView: View {
         Binding(
             get: { item.tunnel?[keyPath: keyPath] },
             set: { value in
-                var spec = item.tunnel ?? TunnelSpec(mode: .ssmPort)
+                var spec = item.tunnel ?? TunnelSpec(mode: .sshLocal)
                 spec[keyPath: keyPath] = value
                 item.tunnel = spec
             }
@@ -486,5 +489,12 @@ struct DocumentEditorView: View {
                 settings = doc.settings
             }
         }
+    }
+}
+
+extension Item {
+    /// Whether connecting runs the AWS CLI, so that its profile and region matter.
+    func usesAWS(with transport: Transport?) -> Bool {
+        transport?.kind == .ssm || (type == .tunnel && tunnel?.usesSSMPortForwarding == true)
     }
 }

@@ -230,7 +230,7 @@ final class AppModel {
         guard let target = targetFolder(for: ref ?? selection) else { return }
         let name = type == .folder ? "New folder" : "New \(type.badge) connection"
         var item = Item(type: type, name: name)
-        if type == .tunnel { item.tunnel = TunnelSpec(mode: .ssmPort) }
+        if type == .tunnel { item.tunnel = TunnelSpec(mode: .sshLocal) }
         editor = .item(NodeRef(documentID: target.documentID, itemID: target.folderID), item, isNew: true)
     }
 
