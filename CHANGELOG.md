@@ -9,6 +9,10 @@ Each section is also the release note that the app shows for an update.
 - An encrypted connection file can keep your passwords and AWS keys, so that it works on another Mac.
 - Move or copy connections and folders to another open document, with everything they need.
 - New tunnels run over SSH, unless you choose AWS Session Manager.
+- User name, password and key file can be typed directly in a connection or folder, without a credential.
+- MeiConnect asks before it deletes a connection, folder or credential. You can turn that off.
+- The auto-hide panel stays open until you open or edit something, or click beside it.
+- The connections panel is wider, and dragging in it is reliable.
 
 ## 1.0
 

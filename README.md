@@ -6,6 +6,7 @@ AWS Session Manager connections in one tree, with every session in a tab.
 - [Requirements](#requirements)
 - [Install and update](#install-and-update)
 - [Connection files](#connection-files)
+- [Import from Royal TSX](#import-from-royal-tsx)
 - [Folders and inherited settings](#folders-and-inherited-settings)
 - [Credentials](#credentials)
 - [SSH](#ssh)
@@ -23,7 +24,8 @@ AWS Session Manager connections in one tree, with every session in a tab.
 - macOS 14 (Sonoma) or later, on Apple silicon or Intel
 
 Nothing else has to be installed. SSH uses the `ssh` that comes with macOS. For AWS Session Manager
-(SSM), Amazon's plugin is inside the app, and the AWS CLI is not needed.
+(SSM), Amazon's plugin is inside the app, for both kinds of Mac, and the AWS CLI is not needed. The only
+exception are hosts in your own `~/.ssh/config` whose `ProxyCommand` runs `aws`: `ssh` starts that itself.
 
 ## Install and update
 
@@ -41,8 +43,12 @@ MeiConnect > Check for Updates…. It shows what is new and asks before it insta
 update is only accepted with a valid signature. The daily check can be turned off in
 Settings > General.
 
-After an update, macOS may ask again whether MeiConnect may use its passwords in the Keychain.
-That happens because the app has no Apple developer signature.
+After an update, macOS may ask again whether MeiConnect may use its passwords in the Keychain, once
+for each password. That happens because the app has no Apple developer signature, so every version is a
+new app to the Keychain. With [Keep passwords in this file](#connection-files) it no longer asks.
+
+**From 1.0 to 1.1:** connections over AWS SSM need an [AWS access key](#credentials) once, because the
+profiles in `~/.aws` are no longer used.
 
 ## Connection files
 
@@ -58,7 +64,8 @@ they open again at the next start.
 - **Keep passwords in this file:** a switch in the same window. Your passwords and AWS keys then move from
   the Keychain into the encrypted file, so the file works on another Mac without typing them again.
   Whoever has the file and its password has all of them. Turning the switch off, or removing the
-  file's password, moves them back to the Keychain. Earlier versions of MeiConnect can't open such a file.
+  file's password, moves them back to the Keychain. When you turn it on, macOS asks once for each stored password: choose
+  Always Allow until it stops. Nothing changes before all of them are read. Earlier versions of MeiConnect can't open such a file.
 - **Touch ID:** can unlock an encrypted file on the Mac where you turned it on. The password always works too.
 - **Lock Document** closes an encrypted document until it is unlocked again.
 
@@ -98,6 +105,8 @@ the last one, outside of all folders. Items can't be dragged while searching.
 To bring an item to another open document, drag it there, or right-click it and choose **Move to
 Document** or **Copy to Document**. The credentials, AWS access keys and passwords it uses come along,
 and whatever it inherited before is written into it, so that it connects as it did.
+
+Deleting a connection, folder or credential asks first. Settings > General can turn that off.
 
 ## Credentials
 
