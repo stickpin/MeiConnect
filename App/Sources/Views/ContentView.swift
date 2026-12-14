@@ -4,9 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @State private var peeking = false
-    @State private var hideTask: Task<Void, Never>?
     @State private var openTask: Task<Void, Never>?
-    @State private var isOverPanel = false
     @AppStorage(PanelDelay.key) private var panelDelay = PanelDelay.short
 
     private let sidebarWidth: CGFloat = 340
@@ -39,10 +37,6 @@ struct ContentView: View {
                     .shadow(color: .black.opacity(0.4), radius: 16, x: 4)
                     .padding(.vertical, 10)
                     .padding(.leading, 2)
-                    .onHover { inside in
-                        isOverPanel = inside
-                        inside ? cancelHide() : scheduleHide()
-                    }
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
@@ -70,6 +64,9 @@ struct ContentView: View {
             openTask?.cancel()
             peeking = false
         }
+        // Like in RoyalTSX, the panel stays open until it was used: a connection or an editor opens.
+        .onChange(of: model.connectCount) { _, _ in peeking = false }
+        .onChange(of: model.editor != nil) { _, isEditing in if isEditing { peeking = false } }
         .onAppear { model.askForNextUnlock() }
     }
 
@@ -85,30 +82,11 @@ struct ContentView: View {
     private func pointerAtEdge(_ inside: Bool) {
         openTask?.cancel()
         if inside {
-            cancelHide()
             openTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(panelDelay.rawValue))
                 if !Task.isCancelled { peeking = true }
             }
-        } else if peeking, !isOverPanel {
-            scheduleHide()
         }
-    }
-
-    private func scheduleHide() {
-        hideTask?.cancel()
-        hideTask = Task { @MainActor in
-            // Not in the middle of a drag, which would end with the panel.
-            repeat {
-                try? await Task.sleep(for: .milliseconds(350))
-            } while !Task.isCancelled && NSEvent.pressedMouseButtons != 0
-            if !Task.isCancelled { peeking = false }
-        }
-    }
-
-    private func cancelHide() {
-        hideTask?.cancel()
-        hideTask = nil
     }
 
     @ToolbarContentBuilder

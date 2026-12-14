@@ -115,6 +115,8 @@ final class AppModel {
         didSet { UserDefaults.standard.set(showToolbar, forKey: "showToolbar") }
     }
     let sessions = SessionStore()
+    /// Goes up whenever a connection or a folder is opened.
+    private(set) var connectCount = 0
 
     var navigationMode: NavigationMode {
         didSet {
@@ -318,6 +320,7 @@ final class AppModel {
     func connect(_ ref: NodeRef?) {
         guard let ref, let itemID = ref.itemID, let open = document(id: ref.documentID),
               let item = open.document.item(withID: itemID) else { return }
+        connectCount += 1
         if item.type == .folder {
             sessions.openDashboard(documentID: open.id, folder: item)
             return
