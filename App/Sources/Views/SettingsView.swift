@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("sshPath") private var sshPath = ""
     @AppStorage("awsPath") private var awsPath = ""
+    @AppStorage(PanelDelay.key) private var panelDelay = PanelDelay.short
     @AppStorage(RDPSession.retinaKey) private var rdpRetina = false
     @AppStorage(RDPSession.clipboardKey) private var rdpClipboard = true
     @AppStorage(Confirmation.closeTab.rawValue) private var confirmCloseTab = true
@@ -21,11 +22,32 @@ struct SettingsView: View {
                 Picker("Navigation panel", selection: $model.navigationMode) {
                     ForEach(NavigationMode.allCases) { Text($0.label).tag($0) }
                 }
+                Picker("Auto-hide panel opens after", selection: $panelDelay) {
+                    ForEach(PanelDelay.allCases) { Text($0.label).tag($0) }
+                }
+            }
+            Section("Connection files") {
+                Toggle("Save changes automatically", isOn: $model.autoSave)
+                ForEach(model.documents) { open in
+                    LabeledContent {
+                        Button("Save As…") { FilePanels.saveAs(open, model) }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([open.url]) }
+                    } label: {
+                        Label(open.document.name, systemImage: open.key == nil ? "doc.text" : "lock")
+                        Text((open.url.path as NSString).abbreviatingWithTildeInPath)
+                            .truncationMode(.middle)
+                            .lineLimit(1)
+                            .help(open.url.path)
+                    }
+                }
+                Text("Use Save As to keep a file somewhere else. A password is set with File > Password Protection.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Remote Desktop (RDP)") {
                 Toggle("Share copied text with the server", isOn: $rdpClipboard)
                 Toggle("Sharp picture on Retina displays", isOn: $rdpRetina)
-                Text("Applies to connections opened from now on.")
+                Text("Applies to connections opened from now on. Each connection can have its own setting for copied text, and shared folders, in its editor.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -68,7 +90,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 720)
+        .frame(width: 520, height: 760)
     }
 
     /// Keeps a saved font selectable even if it was uninstalled since.

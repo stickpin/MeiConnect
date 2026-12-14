@@ -16,18 +16,52 @@ struct MeiConnectApp: App {
             ContentView()
                 .environment(model)
                 .frame(minWidth: 900, minHeight: 560)
+                // A file opened from Finder goes to this window instead of a new one.
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 .onAppear { model.appearance.apply() }
         }
         .commands {
             CommandGroup(replacing: .newItem) {
+                Button("New Document…") { FilePanels.newDocument(model) }
+                    .keyboardShortcut("n", modifiers: .command)
+                Button("Open Document…") { FilePanels.openDocument(model) }
+                    .keyboardShortcut("o", modifiers: .command)
+                Menu("Open Recent Document") {
+                    ForEach(model.recentDocuments, id: \.self) { path in
+                        Button((path as NSString).abbreviatingWithTildeInPath) { model.open(url: URL(fileURLWithPath: path)) }
+                    }
+                    Divider()
+                    Button("Clear Menu") { model.recentDocuments = [] }
+                }
+                .disabled(model.recentDocuments.isEmpty)
+                Divider()
                 Button("New SSH Connection") { model.beginNewItem(.ssh) }
                     .keyboardShortcut("t", modifiers: .command)
                 Button("New Folder") { model.beginNewItem(.folder) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
+            CommandGroup(replacing: .saveItem) {
+                let open = model.currentDocument
+                let isBusy = open == nil || model.editor != nil
+                Button("Close Document") { open.map { model.close(documentID: $0.id) } }
+                    .keyboardShortcut("w", modifiers: [.command, .shift])
+                    .disabled(isBusy)
+                // ⌘W itself is handled in AppModel, ahead of this menu.
+                Button("Close Tab") { model.closeTab(model.sessions.activeTabID) }
+                    .keyboardShortcut("w", modifiers: .command)
                 Divider()
-                Button("New Document…") { FilePanels.newDocument(model) }
-                Button("Open Document…") { FilePanels.openDocument(model) }
-                    .keyboardShortcut("o", modifiers: .command)
+                Button("Save") { open.map { _ = model.save($0.id) } }
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(isBusy || open?.isEdited != true)
+                Button("Save As…") { open.map { FilePanels.saveAs($0, model) } }
+                    .keyboardShortcut("s", modifiers: [.command, .option, .shift])
+                    .disabled(isBusy)
+                Toggle("Auto-save", isOn: Bindable(model).autoSave)
+                Divider()
+                Button("Password Protection…") { open.map { model.editor = .protection($0.id) } }
+                    .disabled(isBusy)
+                Button("Lock Document") { open.map { model.lock(documentID: $0.id) } }
+                    .disabled(isBusy || open?.key == nil)
             }
             CommandMenu("Connection") {
                 Button("Connect") { model.connect(model.selection) }
@@ -39,11 +73,6 @@ struct MeiConnectApp: App {
                     model.sessions.rdpSession(for: model.sessions.activeTabID)?.view.client?.sendCtrlAltDelete()
                 }
                 .disabled(model.sessions.rdpSession(for: model.sessions.activeTabID)?.isConnected != true)
-                Button("Close Tab") {
-                    model.closeTab(model.sessions.activeTabID)
-                }
-                // ⌘W itself is handled in AppModel, ahead of File > Close.
-                .keyboardShortcut("w", modifiers: .command)
             }
             // Replaces the system item so the choice is saved between launches.
             CommandGroup(replacing: .toolbar) {
@@ -75,6 +104,17 @@ enum FilePanels {
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
         panel.urls.forEach(model.open(url:))
+    }
+
+    /// Asks where to keep the document from now on.
+    static func saveAs(_ open: OpenDocument, _ model: AppModel) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.meiconnectDocument]
+        panel.directoryURL = open.url.deletingLastPathComponent()
+        panel.nameFieldStringValue = open.url.lastPathComponent
+        panel.message = "MeiConnect will use the new file from now on. The old one stays where it is."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        model.save(open.id, as: url)
     }
 
     static func newDocument(_ model: AppModel) {

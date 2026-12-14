@@ -82,4 +82,25 @@ final class RDPPlanTests: XCTestCase {
         XCTAssertNil(RDPPlan.splitUser("jo@corp.local").domain)
         XCTAssertEqual(RDPPlan.splitUser("jo@corp.local").user, "jo@corp.local")
     }
+
+    func testSharedFolders() throws {
+        var item = Item(type: .rdp, name: "dc01", host: "10.0.0.10")
+        XCTAssertNil(try plan(item).clipboard)
+        XCTAssertEqual(try plan(item).folders, [])
+        item.rdp = RDPOptions(clipboard: false, folders: ["/Volumes/Archive/Work/RDP", "/Users/me/rdp", "/Volumes/Archive/Work/RDP",
+                                                          "/tmp/My Files", "relative", "/"])
+        let result = try plan(item)
+        XCTAssertEqual(result.clipboard, false)
+        XCTAssertEqual(result.folders.map(\.name), ["RDP", "rdp_2", "My_Files", "Mac"])
+        XCTAssertEqual(result.folders.first?.path, "/Volumes/Archive/Work/RDP")
+    }
+
+    func testOptionsSurviveSaving() throws {
+        var doc = MeiDocument(name: "T")
+        doc.items = [Item(type: .rdp, name: "a", host: "h", rdp: RDPOptions(clipboard: true, folders: ["/x"])),
+                     Item(type: .rdp, name: "b", host: "h", rdp: RDPOptions())]
+        let data = try doc.encoded()
+        XCTAssertEqual(String(decoding: data, as: UTF8.self).components(separatedBy: "\"rdp\" :").count, 2)
+        XCTAssertEqual(try MeiDocument.decode(data).items[0].rdp, RDPOptions(clipboard: true, folders: ["/x"]))
+    }
 }

@@ -13,6 +13,10 @@ struct EditorSheet: View {
             DocumentEditorView(documentID: id)
         case .credentials(let id):
             CredentialsEditorView(documentID: id)
+        case .protection(let id):
+            ProtectionView(documentID: id)
+        case .unlock(let closed):
+            UnlockView(closed: closed)
         }
     }
 }
@@ -138,6 +142,10 @@ struct ItemEditorView: View {
                             ForEach(TerminalApp.allCases, id: \.self) { Text(terminalName($0)).tag(Optional($0)) }
                         }
                     }
+                }
+
+                if item.type == .rdp {
+                    RDPOptionsSection(options: $item.rdp)
                 }
 
                 if item.type == .tunnel {
@@ -609,8 +617,8 @@ struct CredentialsEditorView: View {
         load(cred.id)
     }
 
-    private func store(_ cred: Credential) {
-        model.mutate(documentID) { doc in
+    private func store(_ cred: Credential, removedSecrets: [String] = []) {
+        model.mutate(documentID, removedSecrets: removedSecrets) { doc in
             if let index = doc.credentials.firstIndex(where: { $0.id == cred.id }) {
                 doc.credentials[index] = cred
             } else {
@@ -621,25 +629,21 @@ struct CredentialsEditorView: View {
 
     private func removePassword() {
         guard let ref = draft.secretRef else { return }
-        Keychain.delete(account: ref)
         draft.secretRef = nil
         hasStoredPassword = false
-        if credentials.contains(where: { $0.id == draft.id }) { store(draft) }
+        if credentials.contains(where: { $0.id == draft.id }) { store(draft, removedSecrets: [ref]) }
     }
 
     private func removePassphrase() {
         guard let ref = draft.passphraseRef else { return }
-        Keychain.delete(account: ref)
         draft.passphraseRef = nil
         hasStoredPassphrase = false
-        if credentials.contains(where: { $0.id == draft.id }) { store(draft) }
+        if credentials.contains(where: { $0.id == draft.id }) { store(draft, removedSecrets: [ref]) }
     }
 
     private func deleteSelected() {
         guard let id = selection, let cred = credentials.first(where: { $0.id == id }) else { return }
-        if let ref = cred.secretRef { Keychain.delete(account: ref) }
-        if let ref = cred.passphraseRef { Keychain.delete(account: ref) }
-        model.mutate(documentID) { $0.credentials.removeAll { $0.id == id } }
+        model.mutate(documentID, removedSecrets: [cred.secretRef, cred.passphraseRef].compactMap { $0 }) { $0.credentials.removeAll { $0.id == id } }
         startNew()
     }
 

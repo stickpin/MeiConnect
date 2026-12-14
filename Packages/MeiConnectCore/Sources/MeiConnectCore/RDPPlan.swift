@@ -13,6 +13,9 @@ public struct RDPPlan: Hashable, Sendable {
     public var username: String?
     /// Keychain account of the Windows password, if one is stored.
     public var passwordRef: String?
+    /// Whether to share the clipboard; nil when the connection does not say.
+    public var clipboard: Bool?
+    public var folders: [SharedFolder] = []
 
     /// - Parameter localPort: a free port on this Mac, used only when a helper is needed.
     public static func build(item: Item, in document: MeiDocument, localPort: Int,
@@ -25,7 +28,8 @@ public struct RDPPlan: Hashable, Sendable {
         let host = nonEmpty(item.host)
         var plan = RDPPlan(connectHost: "127.0.0.1", connectPort: localPort, serverName: host ?? "", serverPort: port,
                            helper: nil, username: nonEmpty(settings.user) ?? nonEmpty(credential?.username),
-                           passwordRef: nonEmpty(credential?.secretRef))
+                           passwordRef: nonEmpty(credential?.secretRef),
+                           clipboard: item.rdp?.clipboard, folders: SharedFolder.list(item.rdp?.folders ?? []))
 
         switch transport.kind {
         case .direct:

@@ -8,6 +8,6 @@
    bundled `session-manager-plugin`.
 4. **SFTP** browser over SSH and over SSM.
 5. **Embedded RDP** with FreeRDP, directly or through SSH and SSM tunnels. Done: picture, input,
-   text clipboard, resizing. Open: sound, files and folders, several screens, RD Gateway.
+   text clipboard, resizing, shared folders. Open: sound, copying files, several screens, RD Gateway.
 6. **Full-screen floating panel** over iTerm2 and RDP, **RoyalTSX import** (`.rtsz`),
    `~/.ssh/config` import, Sparkle updates, notarized DMG.

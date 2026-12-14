@@ -304,6 +304,50 @@ public struct PortForward: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// What an RDP connection shares with the server.
+public struct RDPOptions: Codable, Hashable, Sendable {
+    /// Copy and paste between this Mac and the server; nil follows the app's setting.
+    public var clipboard: Bool?
+    /// Folders on this Mac that the server sees as drives, such as `/Volumes/Archive/Work`.
+    public var folders: [String]?
+
+    public init(clipboard: Bool? = nil, folders: [String]? = nil) {
+        self.clipboard = clipboard
+        self.folders = folders
+    }
+
+    public var isEmpty: Bool { clipboard == nil && (folders ?? []).isEmpty }
+}
+
+/// A folder on this Mac with the name its drive has on the server.
+public struct SharedFolder: Hashable, Sendable {
+    public var name: String
+    public var path: String
+
+    /// Names each folder's drive after the folder. Drive names cannot hold spaces or `:<>"/\|`,
+    /// and a second folder of the same name gets a number.
+    public static func list(_ paths: [String]) -> [SharedFolder] {
+        var used: Set<String> = []
+        var seen: Set<String> = []
+        var result: [SharedFolder] = []
+        for raw in paths {
+            let path = (raw.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
+            guard path.hasPrefix("/"), seen.insert(path).inserted else { continue }
+            let forbidden = CharacterSet(charactersIn: ":<>\"/\\| ").union(.controlCharacters)
+            let base = path == "/" ? "Mac" : (path as NSString).lastPathComponent
+                .components(separatedBy: forbidden).joined(separator: "_")
+            var name = base
+            var number = 2
+            while !used.insert(name.lowercased()).inserted {
+                name = "\(base)_\(number)"
+                number += 1
+            }
+            result.append(SharedFolder(name: name, path: path))
+        }
+        return result
+    }
+}
+
 /// A folder or a connection.
 public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var id: String
@@ -314,12 +358,13 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     public var tunnel: TunnelSpec?
     /// Port forwards opened with an SSH connection.
     public var forwards: [PortForward]?
+    public var rdp: RDPOptions?
     public var notes: String?
     public var children: [Item]?
 
     public init(id: String = Item.newID(), type: ItemType, name: String, host: String? = nil,
                 settings: Settings = Settings(), tunnel: TunnelSpec? = nil, forwards: [PortForward]? = nil,
-                notes: String? = nil, children: [Item]? = nil) {
+                rdp: RDPOptions? = nil, notes: String? = nil, children: [Item]? = nil) {
         self.id = id
         self.type = type
         self.name = name
@@ -327,6 +372,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         self.settings = settings
         self.tunnel = tunnel
         self.forwards = forwards
+        self.rdp = rdp
         self.notes = notes
         self.children = type == .folder ? (children ?? []) : children
     }
@@ -343,7 +389,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, type, name, host, settings, tunnel, forwards, notes, children
+        case id, type, name, host, settings, tunnel, forwards, rdp, notes, children
     }
 
     public init(from decoder: Decoder) throws {
@@ -355,6 +401,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         settings = try c.decodeIfPresent(Settings.self, forKey: .settings) ?? Settings()
         tunnel = try c.decodeIfPresent(TunnelSpec.self, forKey: .tunnel)
         forwards = try c.decodeIfPresent([PortForward].self, forKey: .forwards)
+        rdp = try c.decodeIfPresent(RDPOptions.self, forKey: .rdp)
         notes = try c.decodeIfPresent(String.self, forKey: .notes)
         children = try c.decodeIfPresent([Item].self, forKey: .children)
         if type == .folder, children == nil { children = [] }
@@ -369,6 +416,7 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
         if !settings.isEmpty { try c.encode(settings, forKey: .settings) }
         try c.encodeIfPresent(tunnel, forKey: .tunnel)
         if let forwards, !forwards.isEmpty { try c.encode(forwards, forKey: .forwards) }
+        if let rdp, !rdp.isEmpty { try c.encode(rdp, forKey: .rdp) }
         try c.encodeIfPresent(notes, forKey: .notes)
         try c.encodeIfPresent(children, forKey: .children)
     }

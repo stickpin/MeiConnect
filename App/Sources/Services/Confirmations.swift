@@ -31,11 +31,24 @@ enum Confirmation: String {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Number of open connections, set by `AppModel`.
     static var openConnectionCount: () -> Int = { 0 }
+    /// Asks about unsaved changes; false when the user wants to go back. Set by `AppModel`.
+    static var settleChanges: () -> Bool = { true }
+    /// Opens documents from Finder. Set by `AppModel`.
+    static var openFiles: ([URL]) -> Void = { _ in }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Self.openFiles(urls.filter(\.isFileURL))
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // Never hold up a logout, restart or shutdown.
+        guard confirmQuit() else { return .terminateCancel }
+        return Self.settleChanges() ? .terminateNow : .terminateCancel
+    }
+
+    private func confirmQuit() -> Bool {
+        // Never hold up a logout, restart or shutdown with this question.
         let reason = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: kAEQuitReason)
-        guard Confirmation.quit.isEnabled, reason == nil else { return .terminateNow }
+        guard Confirmation.quit.isEnabled, reason == nil else { return true }
         let count = Self.openConnectionCount()
         let message: String
         switch count {
@@ -45,6 +58,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let alert = Confirmation.quit.alert(title: "Are you sure you want to quit MeiConnect?",
                                             message: message, action: "Quit")
-        return Confirmation.quit.accepted(alert.runModal(), in: alert) ? .terminateNow : .terminateCancel
+        return Confirmation.quit.accepted(alert.runModal(), in: alert)
     }
 }

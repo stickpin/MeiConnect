@@ -1,6 +1,6 @@
 # The `.meiconnect` document format
 
-A document is UTF-8 JSON. Secrets are never stored in it.
+A document is UTF-8 JSON. Passwords are never stored in it; they stay in the macOS Keychain.
 
 ```json
 {
@@ -29,3 +29,26 @@ A document is UTF-8 JSON. Secrets are never stored in it.
   `transport` (`kind`: `direct`, `ssh-jump`, `ssm`), `terminal` (`iterm2`, `builtin`).
   A field that is missing is inherited from the nearest folder above, then the document.
 - `secretRef` names a generic password in the login Keychain (service `app.meiconnect.secrets`).
+- `rdp` (on RDP connections): `clipboard` (true or false; missing follows the app's setting) and
+  `folders`, a list of paths on this Mac that the server sees as drives.
+
+## Encrypted documents
+
+With a password, the file holds a readable header and the document above, encrypted:
+
+```json
+{
+  "format": "meiconnect-encrypted/1",
+  "kdf": { "name": "PBKDF2-HMAC-SHA256", "iterations": 600000, "salt": "base64" },
+  "cipher": "AES-256-GCM",
+  "data": "base64 of nonce, ciphertext and tag"
+}
+```
+
+The key is derived from the password (in Unicode NFC). The additional authenticated data is
+`format|kdf name|iterations|salt in base64|cipher`. Each password gets a new salt.
+
+Touch ID never replaces the password. On one Mac, the derived key can also be kept in
+`~/Library/Application Support/MeiConnect/TouchID`, encrypted for a Secure Enclave key that only
+works after a fingerprint. Adding or removing fingerprints makes it unusable, and the password
+is needed again.

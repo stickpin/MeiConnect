@@ -11,16 +11,22 @@ import SwiftUI
 /// title bar as part of the toolbar.
 struct WindowChrome: NSViewRepresentable {
     let showToolbar: Bool
+    /// Puts the usual dot in the red close button while a document has unsaved changes.
+    let isEdited: Bool
 
     func makeNSView(context: Context) -> ChromeView { ChromeView() }
 
     func updateNSView(_ view: ChromeView, context: Context) {
         view.showToolbar = showToolbar
+        view.isEdited = isEdited
     }
 
     final class ChromeView: NSView {
         var showToolbar = true {
             didSet { scheduleApply() }
+        }
+        var isEdited = false {
+            didSet { window?.isDocumentEdited = isEdited }
         }
         /// Whether SwiftUI gave the window full-size content, to restore with the toolbar.
         private var hadFullSizeContent: Bool?
@@ -32,6 +38,7 @@ struct WindowChrome: NSViewRepresentable {
             observers = []
             guard let window else { return }
             hadFullSizeContent = window.styleMask.contains(.fullSizeContentView)
+            window.isDocumentEdited = isEdited
             observers = [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification].map { name in
                 NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                     self?.scheduleApply()

@@ -423,7 +423,23 @@ static UINT DispCaps(DispClientContext *disp, UINT32 maxMonitors, UINT32 areaA, 
            freerdp_settings_set_bool(s, FreeRDP_DynamicResolutionUpdate, TRUE) &&
            freerdp_settings_set_bool(s, FreeRDP_RedirectClipboard, clipboard) &&
            freerdp_settings_set_bool(s, FreeRDP_AudioPlayback, FALSE) &&
-           freerdp_settings_set_bool(s, FreeRDP_AutoReconnectionEnabled, FALSE);
+           freerdp_settings_set_bool(s, FreeRDP_AutoReconnectionEnabled, FALSE) &&
+           [self shareFolders:s];
+}
+
+- (BOOL)shareFolders:(rdpSettings *)s {
+    NSDictionary<NSString *, NSString *> *folders = _configuration.sharedFolders;
+    if (folders.count == 0) return TRUE;
+    for (NSString *name in [folders.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        const char *args[] = { name.UTF8String, folders[name].fileSystemRepresentation };
+        RDPDR_DEVICE *device = freerdp_device_new(RDPDR_DTYP_FILESYSTEM, 2, args);
+        if (!device) return FALSE;
+        if (!freerdp_device_collection_add(s, device)) {
+            freerdp_device_free(device);
+            return FALSE;
+        }
+    }
+    return freerdp_settings_set_bool(s, FreeRDP_DeviceRedirection, TRUE);
 }
 
 /// The whole life of the connection, on its own thread.

@@ -30,8 +30,18 @@ struct SidebarView: View {
                         documentHeader(open)
                     }
                 }
+                ForEach(model.closedDocuments) { closedDocument($0) }
             }
             .listStyle(.sidebar)
+            .overlay {
+                if model.documents.isEmpty, model.closedDocuments.isEmpty {
+                    VStack(spacing: 10) {
+                        Text("No document is open").foregroundStyle(.secondary)
+                        Button("Open Document…") { FilePanels.openDocument(model) }
+                        Button("New Document…") { FilePanels.newDocument(model) }
+                    }
+                }
+            }
             .scrollContentBackground(.hidden)
             .contextMenu(forSelectionType: String.self) { tags in
                 itemMenu(for: tags.first.flatMap(NodeRef.init(tag:)))
@@ -68,20 +78,48 @@ struct SidebarView: View {
 
     private func documentHeader(_ open: OpenDocument) -> some View {
         HStack {
-            Image(systemName: "doc.text")
+            Image(systemName: open.key == nil ? "doc.text" : "lock.open")
             Text(open.document.name)
+            if open.isEdited {
+                Text("Edited").font(.caption).foregroundStyle(.tertiary)
+            }
         }
         .contextMenu {
             Button("Edit Document…") { model.editor = .document(open.id) }
             Button("Credentials…") { model.editor = .credentials(open.id) }
             Menu("New") { NewItemMenu(ref: NodeRef(documentID: open.id, itemID: nil)) }
             Divider()
+            Button("Save") { model.save(open.id) }.disabled(!open.isEdited)
+            Button("Save As…") { FilePanels.saveAs(open, model) }
+            Button("Password Protection…") { model.editor = .protection(open.id) }
+            if open.key != nil { Button("Lock") { model.lock(documentID: open.id) } }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([open.url]) }
             Button("Close Document") { model.close(documentID: open.id) }
         }
         .dropDestination(for: String.self) { tags, _ in
             tags.forEach { model.move($0, onto: NodeRef(documentID: open.id, itemID: nil)) }
             return true
+        }
+    }
+
+    /// A locked file, or one that could not be read.
+    private func closedDocument(_ closed: ClosedDocument) -> some View {
+        Section {
+            if case .unreadable(let reason) = closed.reason {
+                Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(4)
+                Button("Try Again") { model.open(url: closed.url) }
+            } else {
+                Button("Unlock…") { model.editor = .unlock(closed) }
+            }
+        } header: {
+            HStack {
+                Image(systemName: closed.isLocked ? "lock" : "exclamationmark.triangle")
+                Text(closed.name)
+            }
+            .contextMenu {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([closed.url]) }
+                Button("Remove from List") { model.removeFromList(closed) }
+            }
         }
     }
 
@@ -120,6 +158,7 @@ struct SidebarView: View {
                 if let docID = model.selection?.documentID ?? model.documents.first?.id {
                     Button("Credentials…") { model.editor = .credentials(docID) }
                     Button("Edit Document…") { model.editor = .document(docID) }
+                    Button("Password Protection…") { model.editor = .protection(docID) }
                 }
                 SettingsLink { Text("Settings…") }
             } label: {

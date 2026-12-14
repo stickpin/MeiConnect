@@ -5,6 +5,9 @@ struct ContentView: View {
     @Environment(AppModel.self) private var model
     @State private var peeking = false
     @State private var hideTask: Task<Void, Never>?
+    @State private var openTask: Task<Void, Never>?
+    @State private var isOverPanel = false
+    @AppStorage(PanelDelay.key) private var panelDelay = PanelDelay.short
 
     private let sidebarWidth: CGFloat = 290
 
@@ -36,7 +39,10 @@ struct ContentView: View {
                     .shadow(color: .black.opacity(0.4), radius: 16, x: 4)
                     .padding(.vertical, 10)
                     .padding(.leading, 2)
-                    .onHover { inside in inside ? cancelHide() : scheduleHide() }
+                    .onHover { inside in
+                        isOverPanel = inside
+                        inside ? cancelHide() : scheduleHide()
+                    }
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }
@@ -47,8 +53,8 @@ struct ContentView: View {
                 .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
         }
         .toolbar { toolbarContent }
-        .background(WindowChrome(showToolbar: model.showToolbar))
-        .sheet(item: $model.editor) { request in
+        .background(WindowChrome(showToolbar: model.showToolbar, isEdited: model.documents.contains(where: \.isEdited)))
+        .sheet(item: $model.editor, onDismiss: model.askForNextUnlock) { request in
             EditorSheet(request: request)
                 .environment(model)
         }
@@ -60,20 +66,33 @@ struct ContentView: View {
         } message: {
             Text(model.alertMessage ?? "")
         }
-        .onChange(of: model.navigationMode) { _, _ in peeking = false }
+        .onChange(of: model.navigationMode) { _, _ in
+            openTask?.cancel()
+            peeking = false
+        }
+        .onAppear { model.askForNextUnlock() }
     }
 
-    /// An invisible strip on the left edge that opens the panel when the pointer touches it.
+    /// An invisible strip on the left edge that opens the panel once the pointer has rested on it.
     private var edgeStrip: some View {
         Color.clear
             .frame(width: 5)
             .contentShape(Rectangle())
-            .onHover { inside in
-                if inside {
-                    cancelHide()
-                    peeking = true
-                }
+            .onHover(perform: pointerAtEdge)
+    }
+
+    /// Opens the panel once the pointer has rested on the edge for the chosen time.
+    private func pointerAtEdge(_ inside: Bool) {
+        openTask?.cancel()
+        if inside {
+            cancelHide()
+            openTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(panelDelay.rawValue))
+                if !Task.isCancelled { peeking = true }
             }
+        } else if peeking, !isOverPanel {
+            scheduleHide()
+        }
     }
 
     private func scheduleHide() {

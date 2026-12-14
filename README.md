@@ -9,8 +9,11 @@ folders and connections, with sessions in tabs, and first-class AWS Systems Mana
 
 - Documents (`.meiconnect`, JSON) with nested folders. Folders pass AWS profile and region,
   user, port, credential, transport and terminal choice down to the connections inside them.
+- Documents live wherever you want (File > Save As), save automatically or only with ⌘S, and can
+  be encrypted with a password (AES-256) and unlocked with Touch ID. See
+  [docs/document-format.md](docs/document-format.md).
 - Navigation panel with three modes: **Show**, **Auto-hide** (slides in when the pointer
-  touches the left edge of the window) and **Hide** (⌃⌘S toggles it).
+  rests on the left edge of the window, after a delay chosen in Settings) and **Hide** (⌃⌘S toggles it).
 - Light and dark appearance (follows macOS, or forced in Settings).
 - SSH connections, direct, through a jump host, or over AWS SSM (`AWS-StartSSHSession`
   as the SSH `ProxyCommand`), plus plain Session Manager shells.
@@ -21,7 +24,8 @@ folders and connections, with sessions in tabs, and first-class AWS Systems Mana
 
 - **RDP** in a tab (FreeRDP), direct, through an SSH jump host, or over AWS SSM. The desktop
   follows the tab's size, and copied text goes both ways. ⌘C, ⌘V and the like act as Ctrl on
-  the server; ⌘ alone is the Windows key. Servers' certificates are trusted once, then remembered.
+  the server; ⌘ alone is the Windows key. Servers' certificates are trusted once, then remembered. Each
+  connection can share folders on this Mac, which the server sees as drives.
 
 SFTP connections can be created and saved now; their sessions arrive in a later milestone.
 

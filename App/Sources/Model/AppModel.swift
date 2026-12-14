@@ -16,6 +16,22 @@ enum NavigationMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// How long the pointer rests on the window's left edge before the auto-hide panel opens.
+enum PanelDelay: Int, CaseIterable, Identifiable {
+    /// In milliseconds.
+    case instant = 200, short = 500, medium = 1000, long = 1500
+    static let key = "navigationPanelDelay"
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .instant: return "Instant (0.2 seconds)"
+        case .short: return "Short (0.5 seconds)"
+        case .medium: return "Medium (1 second)"
+        case .long: return "Long (1.5 seconds)"
+        }
+    }
+}
+
 enum AppearanceSetting: String, CaseIterable, Identifiable {
     case system, light, dark
     var id: String { rawValue }
@@ -28,13 +44,6 @@ enum AppearanceSetting: String, CaseIterable, Identifiable {
         case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
         }
     }
-}
-
-/// A document open in the sidebar, with the file it was loaded from.
-struct OpenDocument: Identifiable, Hashable {
-    var url: URL
-    var document: MeiDocument
-    var id: String { document.id }
 }
 
 /// A node selected in the sidebar: a document root or an item inside it.
@@ -62,12 +71,16 @@ enum EditorRequest: Identifiable {
     case item(NodeRef, Item, isNew: Bool)
     case document(String)
     case credentials(String)
+    case protection(String)
+    case unlock(ClosedDocument)
 
     var id: String {
         switch self {
         case .item(let ref, let item, _): return "item-\(ref.documentID)-\(item.id)"
         case .document(let id): return "doc-\(id)"
         case .credentials(let id): return "cred-\(id)"
+        case .protection(let id): return "lock-\(id)"
+        case .unlock(let closed): return "unlock-\(closed.id)"
         }
     }
 }
@@ -75,6 +88,23 @@ enum EditorRequest: Identifiable {
 @Observable
 final class AppModel {
     var documents: [OpenDocument] = []
+    var closedDocuments: [ClosedDocument] = []
+    /// Paths of the sidebar's documents, open or not, in their order.
+    var documentOrder: [String] = [] {
+        didSet { UserDefaults.standard.set(documentOrder, forKey: Self.openDocumentsKey) }
+    }
+    var recentDocuments: [String] = UserDefaults.standard.stringArray(forKey: AppModel.recentDocumentsKey) ?? [] {
+        didSet { UserDefaults.standard.set(recentDocuments, forKey: Self.recentDocumentsKey) }
+    }
+    /// Locked documents whose password is still to be asked after launch.
+    @ObservationIgnored var unlockQueue: [String] = []
+    /// Off: changes stay in memory until File > Save.
+    var autoSave: Bool = UserDefaults.standard.object(forKey: AppModel.autoSaveKey) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(autoSave, forKey: Self.autoSaveKey)
+            if autoSave { documents.filter(\.isEdited).forEach { save($0.id) } }
+        }
+    }
     var selectionTag: String?
     var editor: EditorRequest?
     var alertMessage: String?
@@ -115,7 +145,6 @@ final class AppModel {
         didSet { UserDefaults.standard.set(Array(expandedFolders), forKey: Self.expandedFoldersKey) }
     }
 
-    private static let openDocumentsKey = "openDocuments"
     private static let expandedFoldersKey = "expandedFolders"
 
     @ObservationIgnored private var closeTabMonitor: Any?
@@ -144,6 +173,8 @@ final class AppModel {
         restoreDocuments()
         installCloseTabShortcut()
         AppDelegate.openConnectionCount = { [sessions] in sessions.openConnectionCount }
+        AppDelegate.settleChanges = { [weak self] in self?.settleAllChanges() ?? true }
+        AppDelegate.openFiles = { [weak self] urls in urls.forEach { self?.open(url: $0) } }
     }
 
     /// Closes a tab, after asking when that would end a connection.
@@ -187,105 +218,6 @@ final class AppModel {
         guard let itemID = ref.itemID, let path = doc.document.path(to: itemID) else { return (doc.id, nil) }
         if path.last?.type == .folder { return (doc.id, itemID) }
         return (doc.id, path.dropLast().last?.id)
-    }
-
-    // MARK: - Documents
-
-    static var supportDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("MeiConnect", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    private func restoreDocuments() {
-        let paths = UserDefaults.standard.stringArray(forKey: Self.openDocumentsKey) ?? []
-        var failed: [String] = []
-        for path in paths {
-            let url = URL(fileURLWithPath: path)
-            do {
-                documents.append(OpenDocument(url: url, document: try MeiDocument.load(from: url)))
-            } catch {
-                failed.append(url.lastPathComponent)
-            }
-        }
-        if documents.isEmpty {
-            let url = Self.supportDirectory.appendingPathComponent("My connections.\(MeiDocument.fileExtension)")
-            if FileManager.default.fileExists(atPath: url.path) {
-                do {
-                    documents.append(OpenDocument(url: url, document: try MeiDocument.load(from: url)))
-                } catch {
-                    // Never overwrite a file we could not read: keep it as a backup first.
-                    let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-                    let backup = url.deletingPathExtension()
-                        .appendingPathExtension("unreadable-\(stamp)")
-                        .appendingPathExtension(MeiDocument.fileExtension)
-                    try? FileManager.default.moveItem(at: url, to: backup)
-                    alertMessage = "MeiConnect could not read \(url.lastPathComponent), so it was kept as \(backup.lastPathComponent) and a new document was started."
-                }
-            }
-            if documents.isEmpty {
-                let doc = MeiDocument.sample()
-                documents.append(OpenDocument(url: url, document: doc))
-                save(doc.id)
-            }
-        }
-        if !failed.isEmpty, alertMessage == nil {
-            alertMessage = "Could not open: " + failed.joined(separator: ", ") + ". The files were left untouched."
-        }
-        // Keep unreadable files in the list so a newer build can still open them.
-        let open = documents.map(\.url.path)
-        UserDefaults.standard.set(open + paths.filter { !open.contains($0) }, forKey: Self.openDocumentsKey)
-    }
-
-    private func rememberOpenDocuments() {
-        UserDefaults.standard.set(documents.map(\.url.path), forKey: Self.openDocumentsKey)
-    }
-
-    func open(url: URL) {
-        if documents.contains(where: { $0.url == url }) { return }
-        do {
-            let doc = try MeiDocument.load(from: url)
-            if documents.contains(where: { $0.id == doc.id }) {
-                alertMessage = "A document with the same id is already open."
-                return
-            }
-            documents.append(OpenDocument(url: url, document: doc))
-            rememberOpenDocuments()
-        } catch {
-            alertMessage = "Could not open \(url.lastPathComponent): \(error.localizedDescription)"
-        }
-    }
-
-    func newDocument(at url: URL) {
-        let name = url.deletingPathExtension().lastPathComponent
-        let doc = MeiDocument(name: name)
-        documents.append(OpenDocument(url: url, document: doc))
-        save(doc.id)
-        rememberOpenDocuments()
-        selectionTag = NodeRef(documentID: doc.id, itemID: nil).tag
-    }
-
-    func close(documentID: String) {
-        documents.removeAll { $0.id == documentID }
-        rememberOpenDocuments()
-        if selection?.documentID == documentID { selectionTag = nil }
-    }
-
-    func save(_ documentID: String) {
-        guard let doc = document(id: documentID) else { return }
-        do {
-            try doc.document.save(to: doc.url)
-        } catch {
-            alertMessage = "Could not save \(doc.url.lastPathComponent): \(error.localizedDescription)"
-        }
-    }
-
-    /// Applies a change to a document and saves it straight away.
-    func mutate(_ documentID: String, _ change: (inout MeiDocument) -> Void) {
-        guard let index = documents.firstIndex(where: { $0.id == documentID }) else { return }
-        change(&documents[index].document)
-        save(documentID)
     }
 
     // MARK: - Items
@@ -368,6 +300,15 @@ final class AppModel {
            !keyPath.trimmingCharacters(in: .whitespaces).isEmpty,
            !FileManager.default.fileExists(atPath: (keyPath as NSString).expandingTildeInPath) {
             alertMessage = "\(item.name): the credential's private key \(keyPath) does not exist. ssh will skip it and can only try a password."
+        }
+        if item.type == .rdp {
+            let missing = SharedFolder.list(item.rdp?.folders ?? []).map(\.path).filter { path in
+                var isFolder: ObjCBool = false
+                return !(FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) && isFolder.boolValue)
+            }
+            if !missing.isEmpty {
+                alertMessage = "\(item.name): the server will not see \(missing.joined(separator: ", ")), because this folder does not exist right now."
+            }
         }
         let busy = item.type == .ssh ? SessionStore.busyLocalPorts(item.forwards ?? []) : []
         do {

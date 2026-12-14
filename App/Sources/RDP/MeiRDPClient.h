@@ -16,6 +16,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// 100, or 200 for a sharp picture on Retina displays.
 @property uint32_t scalePercent;
 @property BOOL sharesClipboard;
+/// Folders the server sees as drives: drive name to path.
+@property (copy) NSDictionary<NSString *, NSString *> *sharedFolders;
 /// Where FreeRDP may keep its own files.
 @property (copy) NSString *configDirectory;
 @end

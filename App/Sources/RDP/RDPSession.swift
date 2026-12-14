@@ -205,7 +205,12 @@ final class RDPSession: NSObject {
         configuration.domain = domain
         configuration.password = password
         configuration.scalePercent = UserDefaults.standard.bool(forKey: Self.retinaKey) && view.backingScale > 1 ? 200 : 100
-        configuration.sharesClipboard = UserDefaults.standard.object(forKey: Self.clipboardKey) as? Bool ?? true
+        configuration.sharesClipboard = plan.clipboard
+            ?? UserDefaults.standard.object(forKey: Self.clipboardKey) as? Bool ?? true
+        configuration.sharedFolders = Dictionary(uniqueKeysWithValues: plan.folders.filter { folder in
+            var isFolder: ObjCBool = false
+            return FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder) && isFolder.boolValue
+        }.map { ($0.name, $0.path) })
         configuration.configDirectory = workDirectory.appendingPathComponent("freerdp").path
         view.pixelScale = CGFloat(configuration.scalePercent) / 100
         let size = view.desktopSize
