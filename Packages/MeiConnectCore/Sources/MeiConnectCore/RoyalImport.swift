@@ -18,8 +18,8 @@ public struct RoyalImport: Sendable {
     public private(set) var name = ""
     public private(set) var items: [Item] = []
     public private(set) var credentials: [Credential] = []
-    /// Ids of the credentials that had a password or passphrase in Royal TSX.
-    public private(set) var needPassword: Set<String> = []
+    /// How many credentials and connections had a password or passphrase in Royal TSX.
+    public private(set) var needPassword = 0
     public private(set) var skipped: [Skipped] = []
     /// Things that were imported, but not completely.
     public private(set) var remarks: [String] = []
@@ -40,7 +40,7 @@ public struct RoyalImport: Sendable {
 
     private var records: [(type: String, fields: Fields)] = []
     private var royalCredentials: [String: String] = [:]
-    private var inlineCredentials: [String: String] = [:]
+    private var missingKeys: [String] = []
     private var missingFolders: Set<String> = []
     private let exists: @Sendable (String) -> Bool
 
@@ -62,9 +62,8 @@ public struct RoyalImport: Sendable {
         if !missingFolders.isEmpty {
             remarks.append("Shared folders that are not on this Mac were left out: \(missingFolders.sorted().joined(separator: ", "))")
         }
-        let keys = credentials.filter { $0.keyPath.map { !isThere($0) } ?? false }.map(\.name)
-        if !keys.isEmpty {
-            remarks.append("The key file of these credentials is not on this Mac: \(keys.joined(separator: "; "))")
+        if !missingKeys.isEmpty {
+            remarks.append("The key file of these is not on this Mac: \(missingKeys.joined(separator: "; "))")
         }
         records = []
     }
@@ -148,7 +147,9 @@ public struct RoyalImport: Sendable {
             // The name may have its user and key in ~/.ssh/config. A login that Royal TSX stored
             // beside the command is only used while its key is there, because it may be out of date.
             if item.settings.user == nil, let key = Self.keyPath(fields["CredentialKeyFile"]), isThere(key) {
-                item.settings.credential = login(fields).credential
+                let own = login(fields)
+                item.settings.login = own.login
+                item.settings.credential = own.credential
             }
             return item
         }
@@ -254,7 +255,8 @@ public struct RoyalImport: Sendable {
             remarks.append("\(credential.name): its private key is stored inside the Royal TSX document and was left out. Choose the key file.")
         }
         credentials.append(credential)
-        if Self.text(fields, "Password") != nil || Self.text(fields, "Passphrase") != nil { needPassword.insert(credential.id) }
+        if Self.text(fields, "Password") != nil || Self.text(fields, "Passphrase") != nil { needPassword += 1 }
+        noteMissingKey(credential.keyPath, of: credential.name)
         if let id = fields["ID"] { royalCredentials[id] = credential.id }
     }
 
@@ -270,35 +272,17 @@ public struct RoyalImport: Sendable {
         case "2":
             let user = Self.text(fields, "CredentialUsername")
             let key = Self.keyPath(fields["CredentialKeyFile"]) ?? Self.keyPath(fields["PrivateKeyPath"])
-            let secret = ["CredentialPassword", "CredentialPassphrase", "Passphrase"].compactMap { Self.text(fields, $0) }.joined(separator: " ")
-            guard key != nil || !secret.isEmpty else {
-                settings.user = user
-                return settings
-            }
-            settings.credential = inlineCredential(user: user, key: key, secret: secret, connection: Self.text(fields, "Name"))
+            let hasSecret = ["CredentialPassword", "CredentialPassphrase", "Passphrase"].contains { Self.text(fields, $0) != nil }
+            settings.login = Credential(name: "", username: user, keyPath: key)
+            if hasSecret { needPassword += 1 }
+            noteMissingKey(key, of: Self.text(fields, "Name") ?? "Unnamed")
         default: break
         }
         return settings
     }
 
-    /// Connections share a credential when user name, key and password are the same. The password
-    /// stays unreadable, but two that differ must not end up as one.
-    private mutating func inlineCredential(user: String?, key: String?, secret: String, connection: String?) -> String {
-        let shared = "\(user ?? "")\n\(key ?? "")\n\(secret)"
-        if let id = inlineCredentials[shared] { return id }
-        let parts = [user, key.map { ($0 as NSString).lastPathComponent }].compactMap { $0 }.joined(separator: ", ")
-        var first = parts.isEmpty ? "Login" : parts
-        if !secret.isEmpty, let connection { first += " (\(connection))" }
-        var name = first, number = 2
-        while credentials.contains(where: { $0.name == name }) {
-            name = "\(first) \(number)"
-            number += 1
-        }
-        let credential = Credential(name: name, username: user, keyPath: key)
-        credentials.append(credential)
-        inlineCredentials[shared] = credential.id
-        if !secret.isEmpty { needPassword.insert(credential.id) }
-        return credential.id
+    private mutating func noteMissingKey(_ path: String?, of name: String) {
+        if let path, !isThere(path) { missingKeys.append(name) }
     }
 
     // MARK: - Fields

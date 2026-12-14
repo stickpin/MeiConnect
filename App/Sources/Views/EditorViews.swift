@@ -70,6 +70,10 @@ struct ItemEditorView: View {
     private let start: Item
     @State private var item: Item
     @State private var pasteMessage: String?
+    /// The login as the form first showed it, and as it is now.
+    @State private var startLogin: LoginDraft?
+    @State private var changedLogin: LoginDraft?
+    @State private var keychainError: String?
 
     init(ref: NodeRef, original: Item, isNew: Bool) {
         self.ref = ref
@@ -98,6 +102,32 @@ struct ItemEditorView: View {
         return doc.inheritedSettings(for: item.id)
     }
 
+    private var inheritedLogin: String? {
+        inherited.login.map { $0.username ?? "folder’s login" } ?? document?.credential(withID: inherited.credential)?.name
+    }
+
+    private var login: Binding<LoginDraft> {
+        Binding(get: { changedLogin ?? startLogin ?? firstLogin }, set: { changedLogin = $0 })
+    }
+
+    private var firstLogin: LoginDraft { LoginDraft(start.settings, inheritsLogin: inheritedLogin != nil) }
+
+    private func save() {
+        var item = item
+        if let changedLogin, changedLogin != startLogin {
+            var others = document
+            if !isNew { others?.remove(id: item.id) }
+            do {
+                try changedLogin.apply(to: &item.settings, inheritsLogin: inheritedLogin != nil, sharedRefs: Set(others?.secretRefs ?? []))
+            } catch {
+                keychainError = "Could not save to the Keychain: \(error.localizedDescription)"
+                return
+            }
+        }
+        if isNew || item != start { model.commit(item, ref: ref, isNew: isNew) }
+        dismiss()
+    }
+
     private var effectiveTransport: Transport? { item.settings.transport ?? inherited.transport }
 
     var body: some View {
@@ -123,17 +153,10 @@ struct ItemEditorView: View {
 
                 transportSection
 
-                Section(item.type == .folder ? "Defaults for items inside" : "Login") {
-                    TextField("User", text: $item.settings.user.orEmpty, prompt: prompt(inherited.user))
-                    TextField("Port", text: $item.settings.port.asText,
-                              prompt: prompt(inherited.port.map(String.init), fallback: String(item.type.defaultPort)))
-                    Picker("Credential", selection: $item.settings.credential) {
-                        Text(inheritLabel(document?.credential(withID: inherited.credential)?.name)).tag(String?.none)
-                        ForEach(document?.credentials ?? []) { cred in
-                            Text(cred.name).tag(Optional(cred.id))
-                        }
-                    }
-                }
+                LoginSection(draft: login, port: $item.settings.port, type: item.type, credentials: document?.credentials ?? [],
+                             inherited: inherited, inheritedLogin: inheritedLogin,
+                             portPrompt: prompt(inherited.port.map(String.init), fallback: String(item.type.defaultPort)),
+                             showsKey: item.type != .rdp || effectiveTransport?.kind == .sshJump || !login.wrappedValue.keyPath.isEmpty)
 
                 Section("AWS") {
                     TextField("Profile", text: $item.settings.awsProfile.orEmpty, prompt: prompt(inherited.aws?.profile, fallback: "default"))
@@ -155,22 +178,20 @@ struct ItemEditorView: View {
             .formStyle(.grouped)
 
             HStack {
-                if let error = validationError {
+                if let error = keychainError ?? validationError {
                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(isNew ? "Create" : "Save") {
-                    if isNew || item != start { model.commit(item, ref: ref, isNew: isNew) }
-                    dismiss()
-                }
+                Button(isNew ? "Create" : "Save") { save() }
                 .keyboardShortcut(.defaultAction)
                 .disabled(validationError != nil)
             }
             .padding()
         }
         .resizableWindow("itemEditor", min: CGSize(width: 780, height: 560), first: CGSize(width: 840, height: 740))
+        .onAppear { startLogin = firstLogin }
     }
 
     private var transportChoice: Binding<TransportChoice> {

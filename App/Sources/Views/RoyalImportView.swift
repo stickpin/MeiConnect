@@ -24,9 +24,9 @@ struct RoyalImportView: View {
                         Text("Everything goes into a new folder, “Royal TSX import”.").font(.callout).foregroundStyle(.secondary)
                     }
                 }
-                if !royal.needPassword.isEmpty {
+                if royal.needPassword > 0 {
                     Section("Passwords") {
-                        Text("Royal TSX encrypts passwords, so they can’t be imported. \(royal.needPassword.count) credentials need theirs: choose Credentials… after the import and type it once. It is then kept in your Keychain.")
+                        Text("Royal TSX encrypts passwords, so they can’t be imported. \(royal.needPassword) logins need theirs: type it in the connection, under Edit…, or under Credentials… It is then kept in your Keychain. Until then you are asked when you connect.")
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

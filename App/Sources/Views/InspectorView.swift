@@ -39,10 +39,12 @@ struct InspectorView: View {
                 if effective.transport?.kind == .sshJump {
                     row("Jump host", effective.transport?.jumpHost, inherited: own.transport == nil)
                 }
-                row("User", effective.user, inherited: own.user == nil && effective.user != nil)
+                row("User", effective.user ?? effective.login?.username,
+                    inherited: own.user == nil && own.login?.username == nil && (effective.user ?? effective.login?.username) != nil)
                 row("Port", effective.port.map(String.init), inherited: own.port == nil && effective.port != nil)
                 row("Credential", doc.credential(withID: effective.credential)?.name,
                     inherited: own.credential == nil && effective.credential != nil)
+                if effective.login?.hasKey == true { row("Key file", effective.login?.keyPath, inherited: own.login == nil) }
                 row("AWS profile", effective.aws?.profile, inherited: own.aws?.profile == nil && effective.aws?.profile != nil)
                 row("AWS region", effective.aws?.region, inherited: own.aws?.region == nil && effective.aws?.region != nil)
             }

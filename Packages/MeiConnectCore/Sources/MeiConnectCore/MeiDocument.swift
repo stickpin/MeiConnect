@@ -90,6 +90,58 @@ public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
         return credentials.first { $0.id == id }
     }
 
+    /// What effective settings log in with: their own login, or a credential of the list.
+    public func credential(for settings: Settings) -> Credential? {
+        settings.login ?? credential(withID: settings.credential)
+    }
+
+    /// Every Keychain item the document refers to. Duplicated connections share theirs.
+    public var secretRefs: [String] {
+        var all = credentials + [settings.login].compactMap { $0 }
+        func walk(_ items: [Item]) {
+            for item in items {
+                if let login = item.settings.login { all.append(login) }
+                walk(item.children ?? [])
+            }
+        }
+        walk(items)
+        return all.flatMap { [$0.secretRef, $0.passphraseRef] }.compactMap { $0 }
+    }
+
+    /// The credentials that only one connection uses. Those of a folder or the document are not among them.
+    public var singleUseCredentials: [Credential] {
+        var uses: [String: Int] = [:]
+        // Two uses, so that what is meant for many connections never counts as single.
+        if let id = settings.credential { uses[id, default: 0] += 2 }
+        func walk(_ items: [Item]) {
+            for item in items {
+                if let id = item.settings.credential { uses[id, default: 0] += item.type == .folder ? 2 : 1 }
+                walk(item.children ?? [])
+            }
+        }
+        walk(items)
+        return credentials.filter { uses[$0.id] == 1 }
+    }
+
+    /// Moves every single-use credential into its connection, with its stored passwords.
+    public mutating func moveSingleUseCredentials() {
+        let moving = Dictionary(singleUseCredentials.map { ($0.id, $0) }) { first, _ in first }
+        func walk(_ items: inout [Item]) {
+            for index in items.indices {
+                if let id = items[index].settings.credential, var login = moving[id] {
+                    login.name = ""
+                    if let user = items[index].settings.user, !user.isEmpty { login.username = user }
+                    items[index].settings.user = nil
+                    items[index].settings.credential = nil
+                    items[index].settings.login = login
+                }
+                if items[index].children != nil { walk(&items[index].children!) }
+            }
+        }
+        walk(&items)
+        credentials.removeAll { moving[$0.id] != nil }
+    }
+
     /// The settings that apply to an item once everything it inherits is filled in.
     public func effectiveSettings(for id: String) -> Settings {
         guard let path = path(to: id) else { return settings }

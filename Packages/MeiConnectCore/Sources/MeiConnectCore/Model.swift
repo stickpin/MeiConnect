@@ -90,14 +90,17 @@ public struct Settings: Codable, Hashable, Sendable {
     public var port: Int?
     /// Id of a `Credential` in the document.
     public var credential: String?
+    /// A login of its own, instead of a credential from the document's list. Its name is empty.
+    public var login: Credential?
     public var transport: Transport?
 
     public init(aws: AWSSettings? = nil, user: String? = nil, port: Int? = nil,
-                credential: String? = nil, transport: Transport? = nil) {
+                credential: String? = nil, login: Credential? = nil, transport: Transport? = nil) {
         self.aws = aws
         self.user = user
         self.port = port
         self.credential = credential
+        self.login = login
         self.transport = transport
     }
 
@@ -120,11 +123,16 @@ public struct Settings: Codable, Hashable, Sendable {
 
     /// Returns these settings with every `nil` field filled from `base`.
     public func merged(over base: Settings) -> Settings {
-        Settings(
+        // A credential or login replaces the inherited one as a whole, so that no password
+        // ends up with another login's user name.
+        let hasLogin = credential != nil || login != nil
+        let hasLoginUser = !(login?.username ?? "").isEmpty
+        return Settings(
             aws: aws.map { $0.merged(over: base.aws) } ?? base.aws,
-            user: user ?? base.user,
+            user: user ?? (hasLoginUser ? nil : base.user),
             port: port ?? base.port,
-            credential: credential ?? base.credential,
+            credential: hasLogin ? credential : base.credential,
+            login: hasLogin ? login : base.login,
             transport: transport ?? base.transport
         )
     }

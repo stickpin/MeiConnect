@@ -207,11 +207,13 @@ extension AppModel {
     // MARK: - Saving
 
     /// Applies a change to a document, and saves it straight away when Auto-save is on.
-    /// - Parameter removedSecrets: Keychain items the document no longer needs after the change.
+    /// Passwords that the change takes out of the document leave the Keychain once it is saved.
+    /// - Parameter removedSecrets: further Keychain items that are no longer needed.
     func mutate(_ documentID: String, removedSecrets: [String] = [], _ change: (inout MeiDocument) -> Void) {
         guard let index = documents.firstIndex(where: { $0.id == documentID }) else { return }
+        let before = Set(documents[index].document.secretRefs)
         change(&documents[index].document)
-        documents[index].removedSecrets += removedSecrets
+        documents[index].removedSecrets += before.subtracting(documents[index].document.secretRefs) + removedSecrets
         if !documents[index].isEdited {
             deleteRemovedSecrets(at: index)
         } else if autoSave {
@@ -249,7 +251,7 @@ extension AppModel {
 
     /// Deletes the Keychain items of removed passwords, except those in use again since.
     private func deleteRemovedSecrets(at index: Int) {
-        let used = Set(documents[index].document.credentials.flatMap { [$0.secretRef, $0.passphraseRef] })
+        let used = Set(documents[index].document.secretRefs)
         documents[index].removedSecrets.filter { !used.contains($0) }.forEach(Keychain.delete(account:))
         documents[index].removedSecrets = []
     }

@@ -22,7 +22,7 @@ public struct RDPPlan: Hashable, Sendable {
                              options: LaunchOptions = LaunchOptions()) throws -> RDPPlan {
         guard item.type == .rdp else { throw CommandError.notAnRDPConnection(item.type) }
         let settings = document.effectiveSettings(for: item.id)
-        let credential = document.credential(withID: settings.credential)
+        let credential = document.credential(for: settings)
         let transport = settings.transport ?? .direct
         let port = settings.port ?? ItemType.rdp.defaultPort
         let host = nonEmpty(item.host)

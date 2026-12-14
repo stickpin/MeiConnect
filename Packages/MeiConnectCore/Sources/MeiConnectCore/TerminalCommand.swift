@@ -113,7 +113,7 @@ public enum TerminalCommandBuilder {
         guard item.type == .ssh || item.type == .tunnel else { throw CommandError.notATerminalConnection(item.type) }
         let isTunnel = item.type == .tunnel
         let settings = document.effectiveSettings(for: item.id)
-        let credential = document.credential(withID: settings.credential)
+        let credential = document.credential(for: settings)
         let transport = settings.transport ?? .direct
 
         if !isTunnel, transport.kind == .ssm, (transport.ssmMode ?? .ssh) == .shell {

@@ -25,9 +25,11 @@ A document is UTF-8 JSON. Passwords are never stored in it; they stay in the mac
 ```
 
 - `type`: `folder`, `ssh`, `rdp`, `sftp`, `tunnel`.
-- `settings` (on the document, folders and connections): `aws`, `user`, `port`, `credential`,
-  `transport` (`kind`: `direct`, `ssh-jump`, `ssm`).
+- `settings` (on the document, folders and connections): `aws`, `user`, `port`, `credential`
+  (an id from `credentials`), `login` (a credential of its own, with the same fields and an empty
+  `name`, used instead of `credential`), `transport` (`kind`: `direct`, `ssh-jump`, `ssm`).
   A field that is missing is inherited from the nearest folder above, then the document.
+  `credential` and `login` count as one field: either replaces whichever is inherited.
 - `secretRef` names a generic password in the login Keychain (service `app.meiconnect.secrets`).
 - `rdp` (on RDP connections): `clipboard` (true or false; missing follows the app's setting) and
   `folders`, a list of paths on this Mac that the server sees as drives.

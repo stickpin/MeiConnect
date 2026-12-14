@@ -316,10 +316,10 @@ final class AppModel {
             return
         }
         if item.type == .ssh || item.type == .tunnel,
-           let keyPath = open.document.credential(withID: open.document.effectiveSettings(for: item.id).credential)?.keyPath,
+           let keyPath = open.document.credential(for: open.document.effectiveSettings(for: item.id))?.keyPath,
            !keyPath.trimmingCharacters(in: .whitespaces).isEmpty,
            !FileManager.default.fileExists(atPath: (keyPath as NSString).expandingTildeInPath) {
-            alertMessage = "\(item.name): the credential's private key \(keyPath) does not exist. ssh will skip it and can only try a password."
+            alertMessage = "\(item.name): the private key \(keyPath) does not exist. ssh will skip it and can only try a password."
         }
         if item.type == .rdp {
             let missing = SharedFolder.list(item.rdp?.folders ?? []).map(\.path).filter { path in

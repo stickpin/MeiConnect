@@ -48,6 +48,10 @@ struct CredentialsEditorView: View {
             }
             Divider()
             HStack {
+                if document?.singleUseCredentials.isEmpty == false {
+                    Button("Move Into Connections…") { moveSingleUse() }
+                        .help("Put credentials that only one connection uses into that connection")
+                }
                 if hasChanges { Text("Unsaved changes").foregroundStyle(.secondary) }
                 Spacer()
                 Button("Revert") { load(saved) }.disabled(!hasChanges)
@@ -298,12 +302,20 @@ struct CredentialsEditorView: View {
         load(credentials.isEmpty ? nil : credentials[min(index, credentials.count - 1)])
     }
 
-    private func chooseKey() {
-        let panel = NSOpenPanel()
-        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
-        panel.showsHiddenFiles = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        draft?.keyPath = (url.path as NSString).abbreviatingWithTildeInPath
+    private func chooseKey() { KeyFilePanel.choose().map { draft?.keyPath = $0 } }
+
+    /// Moves every credential that only one connection uses into that connection.
+    private func moveSingleUse() {
+        guard settleChanges() else { return }
+        let count = document?.singleUseCredentials.count ?? 0
+        let alert = NSAlert()
+        alert.messageText = count == 1 ? "Move 1 credential into its connection?" : "Move \(count) credentials into their connections?"
+        alert.informativeText = "Only one connection uses each of them. User name, password and key then appear in the connection itself, and the credentials leave this list. The other \(credentials.count - count) stay here."
+        alert.addButton(withTitle: "Move")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        model.mutate(documentID) { $0.moveSingleUseCredentials() }
+        load(credentials.first)
     }
 }
 

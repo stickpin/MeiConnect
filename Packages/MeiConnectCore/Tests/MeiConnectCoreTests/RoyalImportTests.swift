@@ -60,11 +60,12 @@ final class RoyalImportTests: XCTestCase {
             ssh("8", ["CredentialMode": "3", "CredentialId": "gone"]))
         let admin = royal.credentials.first { $0.name == "Admin" }
         let names = royal.items.map { item in royal.credentials.first { $0.id == item.settings.credential }?.name }
-        XCTAssertEqual(names, ["Admin", "Admin", "ec2-user, x.pem", "ec2-user, x.pem", nil, "root (6)", nil, nil])
-        XCTAssertEqual(royal.items[4].settings.user, "root")
+        XCTAssertEqual(names, ["Admin", "Admin", nil, nil, nil, nil, nil, nil])
+        XCTAssertEqual(royal.items.map { $0.settings.login?.username }, [nil, nil, "ec2-user", "ec2-user", "root", "root", nil, nil])
+        XCTAssertEqual(royal.items[2].settings.login?.keyPath, "/keys/x.pem")
         XCTAssertEqual(admin?.username, "CORP\\jdoe")
-        XCTAssertEqual(royal.credentials.count, 3)
-        XCTAssertEqual(royal.needPassword.count, 2)
+        XCTAssertEqual(royal.credentials.count, 1)
+        XCTAssertEqual(royal.needPassword, 2)
         XCTAssertFalse(String(decoding: try royal.document.encoded(), as: UTF8.self).contains("ENCRYPTED"))
     }
 
@@ -99,8 +100,8 @@ final class RoyalImportTests: XCTestCase {
                 "CredentialFromParent": "False", "CredentialUsername": "me", "CredentialKeyFile": key])
         }
         let royal = try read(custom(1, key: "/keys/here"), custom(2, key: "/keys/gone"), exists: { $0 == "/keys/here" })
-        XCTAssertEqual(royal.credentials.map(\.keyPath), ["/keys/here"])
-        XCTAssertEqual(royal.items.map { $0.settings.credential != nil }, [true, false])
+        XCTAssertEqual(royal.items.map { $0.settings.login?.keyPath }, ["/keys/here", nil])
+        XCTAssertEqual(royal.credentials, [])
         XCTAssertEqual(royal.remarks, [])
     }
 

@@ -72,14 +72,17 @@ an open one.
   and shared folders, SFTP connections, credentials with user name and key file, descriptions and
   plain-text notes. Connections that run `ssh <name>` become SSH connections to that name, so
   `~/.ssh/config` still applies.
-- Passwords are encrypted in Royal TSX and can't be read. Type each one once under Credentials.
+- Saved credentials stay credentials. A user name or key that belongs to one connection goes into
+  that connection.
+- Passwords are encrypted in Royal TSX and can't be read. Type them in the connection or under
+  Credentials. Until then you are asked when you connect.
 - Not imported: serial, Telnet, FTP, TeamViewer and other kinds of connections, other commands,
   gateways, extra SSH options, and Royal TSX's trash. The summary names what is left out.
 - A document that is encrypted with a password has to be saved without one in Royal TSX first.
 
 ## Folders and inherited settings
 
-Folders can hold connections and other folders. User, port, credential, transport, AWS profile and
+Folders can hold connections and other folders. Login, port, transport, AWS profile and
 AWS region can be set on the document, on a folder or on a connection. Whatever a connection leaves
 empty comes from the nearest folder above it that sets it, and then from the document.
 
@@ -92,8 +95,17 @@ the last one, outside of all folders. Items can't be dragged to another document
 
 ## Credentials
 
+Each connection and folder has a Login section, where **Log in with** offers:
+
+- **User name and password:** typed right there, with a key file if you need one. Without a password
+  you are asked when you connect.
+- **A saved credential**, for logins that several connections share. Open the list with the gear below
+  the connections > Credentials….
+- **Inherit:** the login of the folder or document, if there is one.
+
 A credential is a user name with a password, an SSH private key with or without a passphrase, or
-both. Open the list with the gear below the connections > Credentials….
+both. **Move Into Connections…** in the credentials window moves every credential that only one
+connection uses into that connection, with its password.
 
 Passwords and passphrases are stored in the macOS Keychain, never in the document, also when it is
 encrypted. A document opened on another Mac therefore needs its passwords entered again.
