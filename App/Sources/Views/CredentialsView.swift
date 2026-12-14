@@ -288,13 +288,9 @@ struct CredentialsEditorView: View {
 
     private func deleteSelected() {
         guard let cred = saved else { return load(credentials.first) }
-        let alert = NSAlert()
-        alert.messageText = "Delete “\(cred.name)”?"
-        alert.informativeText = "Its stored passwords are deleted too."
-            + (users.isEmpty ? "" : " It is used by: \(users.joined(separator: ", ")).")
-        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let usage = users.isEmpty ? "" : users.count <= 5 ? " It is used by: \(users.joined(separator: ", "))."
+            : " \(users.count) connections and folders use it, such as \(users.prefix(3).joined(separator: ", "))."
+        guard Confirmation.agreeToDelete(cred.name, message: "Its stored passwords are deleted too." + usage) else { return }
         let index = credentials.firstIndex { $0.id == cred.id } ?? 0
         model.mutate(documentID, removedSecrets: [cred.secretRef, cred.passphraseRef].compactMap { $0 }) {
             $0.credentials.removeAll { $0.id == cred.id }

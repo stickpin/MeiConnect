@@ -36,7 +36,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
-        case .general: return "Updates, and what MeiConnect asks before it closes something."
+        case .general: return "Updates, and what MeiConnect asks before it closes or deletes something."
         case .appearance: return "Colors, and how the navigation panel behaves."
         case .files: return "Where your connections are stored, and how they are saved and protected."
         case .terminal: return "The font of SSH sessions."
@@ -169,6 +169,7 @@ struct SearchField: View {
 private struct GeneralSettings: View {
     @AppStorage(Confirmation.closeTab.rawValue) private var confirmCloseTab = true
     @AppStorage(Confirmation.quit.rawValue) private var confirmQuit = true
+    @AppStorage(Confirmation.delete.rawValue) private var confirmDelete = true
     @AppStorage(Updater.automaticKey) private var checkAutomatically = true
 
     var body: some View {
@@ -188,6 +189,7 @@ private struct GeneralSettings: View {
         Section("Ask before") {
             Toggle("Closing a tab with an open connection", isOn: $confirmCloseTab)
             Toggle("Quitting MeiConnect", isOn: $confirmQuit)
+            Toggle("Deleting a connection, folder or credential", isOn: $confirmDelete)
         }
     }
 }

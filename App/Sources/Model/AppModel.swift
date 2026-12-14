@@ -255,8 +255,15 @@ final class AppModel {
         selectionTag = NodeRef(documentID: ref.documentID, itemID: item.id).tag
     }
 
+    /// Deletes a connection or a folder with everything in it, after asking.
     func delete(_ ref: NodeRef) {
-        guard let itemID = ref.itemID else { return }
+        guard let itemID = ref.itemID, let item = document(id: ref.documentID)?.document.item(withID: itemID) else { return }
+        func count(_ items: [Item]?) -> Int { (items ?? []).reduce(0) { $0 + 1 + count($1.children) } }
+        let inside = count(item.children)
+        let message = item.type != .folder ? "The connection is removed from the document."
+            : inside == 0 ? "The folder is empty."
+            : inside == 1 ? "The item inside is deleted too." : "The \(inside) items inside are deleted too."
+        guard Confirmation.agreeToDelete(item.name, message: message) else { return }
         mutate(ref.documentID) { _ = $0.remove(id: itemID) }
         if selectionTag == ref.tag { selectionTag = nil }
     }

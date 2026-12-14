@@ -216,7 +216,7 @@ While a Remote Desktop session has the keyboard, the keys listed under
 
 | Page | What is there |
 | --- | --- |
-| General | Updates, and the questions before closing a tab or quitting |
+| General | Updates, and the questions before closing a tab, quitting or deleting |
 | Appearance | Light, dark or like macOS; the navigation panel and its delay |
 | Connection Files | Auto-save; the open files with their location and password |
 | Terminal | Font and size, with a preview |

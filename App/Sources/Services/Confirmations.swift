@@ -1,10 +1,11 @@
 import AppKit
 
-/// Questions asked before something that ends connections. Each can be turned off in
+/// Questions asked before something that ends connections or deletes something. Each can be turned off in
 /// Settings or with "Don't ask again" in the question itself.
 enum Confirmation: String {
     case closeTab = "confirmCloseTab"
     case quit = "confirmQuit"
+    case delete = "confirmDelete"
 
     var isEnabled: Bool { UserDefaults.standard.object(forKey: rawValue) as? Bool ?? true }
 
@@ -24,6 +25,16 @@ enum Confirmation: String {
         guard response == .alertFirstButtonReturn else { return false }
         if alert.suppressionButton?.state == .on { UserDefaults.standard.set(false, forKey: rawValue) }
         return true
+    }
+}
+
+extension Confirmation {
+    /// Asks before deleting, unless that is turned off. False when the user wants to keep it.
+    static func agreeToDelete(_ name: String, message: String) -> Bool {
+        guard delete.isEnabled else { return true }
+        let alert = delete.alert(title: "Delete “\(name)”?", message: message, action: "Delete")
+        alert.buttons[0].hasDestructiveAction = true
+        return delete.accepted(alert.runModal(), in: alert)
     }
 }
 
