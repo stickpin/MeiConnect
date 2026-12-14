@@ -174,13 +174,15 @@ private struct GeneralSettings: View {
     var body: some View {
         Section("Updates") {
             Toggle("Check for updates once a day", isOn: $checkAutomatically)
-            LabeledContent("Version \(Updater.currentVersion)") {
-                HStack {
-                    if let date = Updater.shared.lastCheck {
-                        Text("Last checked \(date.formatted(date: .abbreviated, time: .shortened))").foregroundStyle(.secondary)
-                    }
-                    Button("Check Now") { Updater.shared.check() }
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Version \(Updater.currentVersion)")
+                    Text(Updater.shared.lastCheck.map { "Last checked: \($0.formatted(date: .long, time: .shortened))" } ?? "Not checked yet")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
+                Spacer()
+                Button("Check Now") { Updater.shared.check() }
             }
         }
         Section("Ask before") {
