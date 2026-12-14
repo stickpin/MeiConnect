@@ -244,8 +244,9 @@ final class AppModel {
     }
 
     /// Saves an item from the editor. For a new item, `ref.itemID` is the parent folder.
-    func commit(_ item: Item, ref: NodeRef, isNew: Bool) {
-        mutate(ref.documentID) { doc in
+    /// - Parameter secrets: passwords typed for it, by the names it has for them.
+    func commit(_ item: Item, ref: NodeRef, isNew: Bool, secrets: [String: String] = [:]) throws {
+        try mutate(ref.documentID, storing: secrets) { doc in
             if isNew {
                 doc.insert(item, into: ref.itemID)
             } else {
@@ -285,13 +286,45 @@ final class AppModel {
     }
 
     func canMove(_ source: NodeRef, to place: DropPlace, in documentID: String) -> Bool {
-        guard let itemID = source.itemID, source.documentID == documentID else { return false }
-        return document(id: documentID)?.document.canMove(id: itemID, to: place) ?? false
+        guard let itemID = source.itemID, let target = document(id: documentID)?.document else { return false }
+        if source.documentID == documentID { return target.canMove(id: itemID, to: place) }
+        switch place {
+        case .top, .bottom: return true
+        case .into(let id): return target.item(withID: id)?.type == .folder
+        case .before(let id), .after(let id): return target.item(withID: id) != nil
+        }
     }
 
-    func move(_ source: NodeRef, to place: DropPlace) {
-        guard let itemID = source.itemID, canMove(source, to: place, in: source.documentID) else { return }
-        mutate(source.documentID) { _ = $0.move(id: itemID, to: place) }
+    func move(_ source: NodeRef, to place: DropPlace, in documentID: String) {
+        guard let itemID = source.itemID, canMove(source, to: place, in: documentID) else { return }
+        if source.documentID == documentID {
+            mutate(documentID) { _ = $0.move(id: itemID, to: place) }
+        } else {
+            transfer(source, to: documentID, at: place, copy: false)
+        }
+    }
+
+    /// Moves or copies an item to another document, with the credentials, AWS keys and passwords it uses.
+    func transfer(_ source: NodeRef, to documentID: String, at place: DropPlace = .bottom, copy: Bool) {
+        guard let itemID = source.itemID, source.documentID != documentID,
+              let from = document(id: source.documentID)?.document, let transfer = from.transfer(of: itemID),
+              let before = document(id: documentID)?.document else { return }
+        var secrets: [String: String] = [:]
+        for ref in Set(transfer.secretRefs) { secrets[ref] = from.readSecret(ref) }
+        var target = before
+        guard let added = target.add(transfer, at: place, newIDs: copy, secrets: secrets, known: before.readSecret) else { return }
+        do {
+            guard try mutate(documentID, storing: added.secrets, { $0 = target }) else {
+                // Not saved, so the item must stay where it is.
+                mutate(documentID, removedSecrets: Array(added.secrets.keys), saves: false) { $0 = before }
+                return
+            }
+        } catch {
+            alertMessage = "“\(transfer.item.name)” was not \(copy ? "copied" : "moved"): \(error.localizedDescription)"
+            return
+        }
+        if !copy { mutate(source.documentID) { _ = $0.remove(id: itemID) } }
+        selectionTag = NodeRef(documentID: documentID, itemID: added.id).tag
     }
 
     // MARK: - Royal TSX

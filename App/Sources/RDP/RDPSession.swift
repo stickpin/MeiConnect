@@ -20,7 +20,7 @@ final class RDPSession: NSObject {
 
     let itemName: String
     private(set) var phase: Phase = .connecting("Connecting…")
-    /// Messages of the ssh or aws helper, shown when something goes wrong.
+    /// Messages of the ssh or SSM helper, shown when something goes wrong.
     private(set) var log = ""
     var username: String
     var password = ""
@@ -52,13 +52,13 @@ final class RDPSession: NSObject {
     }
 
     /// - Parameter makePlan: builds the plan for a free local port. Throws when the item is incomplete.
-    init(itemName: String, workDirectory: URL, makePlan: @escaping (Int) throws -> RDPPlan) throws {
+    init(itemName: String, workDirectory: URL, readSecret: (String?) -> String?, makePlan: @escaping (Int) throws -> RDPPlan) throws {
         self.itemName = itemName
         self.workDirectory = workDirectory
         self.makePlan = makePlan
         let plan = try makePlan(0)
         username = plan.username ?? ""
-        if let ref = plan.passwordRef { password = (try? Keychain.read(account: ref)) ?? "" }
+        password = readSecret(plan.passwordRef) ?? ""
         super.init()
         view.session = self
     }

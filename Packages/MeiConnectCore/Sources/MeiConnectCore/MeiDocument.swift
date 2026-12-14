@@ -12,18 +12,27 @@ public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
     public var settings: Settings
     public var items: [Item]
     public var credentials: [Credential]
+    public var awsKeys: [AWSKey]
+    /// Passwords by their `secretRef`, when they are kept in the file instead of the Keychain.
+    /// Only for encrypted files: `encoded()` leaves them out.
+    public var secrets: [String: String] = [:]
+    /// Whether new passwords go into `secrets`.
+    public var keepsSecrets = false
 
     public init(id: String = Item.newID(), name: String, settings: Settings = Settings(),
-                items: [Item] = [], credentials: [Credential] = []) {
+                items: [Item] = [], credentials: [Credential] = [], awsKeys: [AWSKey] = []) {
         self.format = MeiDocument.formatID
         self.id = id
         self.name = name
         self.settings = settings
         self.items = items
         self.credentials = credentials
+        self.awsKeys = awsKeys
     }
 
-    enum CodingKeys: String, CodingKey { case format, id, name, settings, items, credentials }
+    enum CodingKeys: String, CodingKey { case format, id, name, settings, items, credentials, awsKeys, secrets, keepsSecrets }
+
+    private static let withSecrets = CodingUserInfoKey(rawValue: "meiconnect.withSecrets")!
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -34,6 +43,9 @@ public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
         settings = try c.decodeIfPresent(Settings.self, forKey: .settings) ?? Settings()
         items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
         credentials = try c.decodeIfPresent([Credential].self, forKey: .credentials) ?? []
+        awsKeys = try c.decodeIfPresent([AWSKey].self, forKey: .awsKeys) ?? []
+        secrets = try c.decodeIfPresent([String: String].self, forKey: .secrets) ?? [:]
+        keepsSecrets = try c.decodeIfPresent(Bool.self, forKey: .keepsSecrets) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -44,6 +56,11 @@ public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
         if !settings.isEmpty { try c.encode(settings, forKey: .settings) }
         try c.encode(items, forKey: .items)
         try c.encode(credentials, forKey: .credentials)
+        if !awsKeys.isEmpty { try c.encode(awsKeys, forKey: .awsKeys) }
+        if encoder.userInfo[Self.withSecrets] as? Bool == true {
+            if !secrets.isEmpty { try c.encode(secrets, forKey: .secrets) }
+            if keepsSecrets { try c.encode(true, forKey: .keepsSecrets) }
+        }
     }
 
     // MARK: - Reading and writing
@@ -52,8 +69,10 @@ public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
         try JSONDecoder().decode(MeiDocument.self, from: data)
     }
 
-    public func encoded() throws -> Data {
+    /// - Parameter withSecrets: includes the passwords. Only for data that is encrypted next.
+    public func encoded(withSecrets: Bool = false) throws -> Data {
         let encoder = JSONEncoder()
+        encoder.userInfo[Self.withSecrets] = withSecrets
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(self)
     }
@@ -95,7 +114,12 @@ public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
         settings.login ?? credential(withID: settings.credential)
     }
 
-    /// Every Keychain item the document refers to. Duplicated connections share theirs.
+    public func awsKey(withID id: String?) -> AWSKey? {
+        guard let id else { return nil }
+        return awsKeys.first { $0.id == id }
+    }
+
+    /// Every stored secret the document refers to. Duplicated connections share theirs.
     public var secretRefs: [String] {
         var all = credentials + [settings.login].compactMap { $0 }
         func walk(_ items: [Item]) {
@@ -105,7 +129,14 @@ public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
             }
         }
         walk(items)
-        return all.flatMap { [$0.secretRef, $0.passphraseRef] }.compactMap { $0 }
+        return (all.flatMap { [$0.secretRef, $0.passphraseRef] } + awsKeys.map(\.secretRef)).compactMap { $0 }
+    }
+
+    /// Forgets the passwords that nothing in the document refers to any more.
+    public mutating func dropUnusedSecrets() {
+        guard !secrets.isEmpty else { return }
+        let used = Set(secretRefs)
+        secrets = secrets.filter { used.contains($0.key) }
     }
 
     /// The credentials that only one connection uses. Those of a folder or the document are not among them.
@@ -228,7 +259,7 @@ public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
     }
 
     @discardableResult
-    private static func insert(_ item: Item, next sibling: String, offset: Int, in items: inout [Item]) -> Bool {
+    static func insert(_ item: Item, next sibling: String, offset: Int, in items: inout [Item]) -> Bool {
         if let index = items.firstIndex(where: { $0.id == sibling }) {
             items.insert(item, at: index + offset)
             return true

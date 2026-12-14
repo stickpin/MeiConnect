@@ -5,7 +5,7 @@ extension MeiDocument {
     public static func sample() -> MeiDocument {
         let key = Credential(name: "Default SSH key", keyPath: "~/.ssh/id_ed25519")
         let aws = Item(type: .folder, name: "AWS example", settings: Settings(
-            aws: AWSSettings(profile: "default", region: "eu-west-1"),
+            aws: AWSSettings(region: "eu-west-1"),
             user: "ec2-user",
             transport: Transport(kind: .ssm, ssmMode: .ssh)
         ), children: [

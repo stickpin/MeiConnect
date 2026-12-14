@@ -11,7 +11,7 @@ public struct RDPPlan: Hashable, Sendable {
     public var serverPort: Int
     public var helper: TerminalCommand?
     public var username: String?
-    /// Keychain account of the Windows password, if one is stored.
+    /// Name of the stored Windows password, if one is stored.
     public var passwordRef: String?
     /// Whether to share the clipboard; nil when the connection does not say.
     public var clipboard: Bool?
@@ -46,9 +46,8 @@ public struct RDPPlan: Hashable, Sendable {
             // Without a host, or with the instance's own id as host, the instance is the server.
             let destination = host.flatMap { $0 == target ? nil : $0 } ?? "localhost"
             plan.serverName = host ?? target
-            plan.helper = TunnelCommandBuilder.ssmPortForward(
-                target: target, host: destination, port: String(port), localPort: localPort,
-                aws: settings.aws, options: options)
+            plan.helper = try SSMSession.portForward(target: target, host: destination, port: String(port), localPort: localPort)
+                .command(document: document, aws: settings.aws, options: options)
         }
         return plan
     }

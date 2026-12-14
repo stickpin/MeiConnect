@@ -3,7 +3,7 @@ import XCTest
 
 final class RDPPlanTests: XCTestCase {
     private func plan(_ original: Item, credential: Credential? = nil) throws -> RDPPlan {
-        var doc = MeiDocument(name: "Test")
+        var doc = MeiDocument(name: "Test", awsKeys: [AWSKey(id: "k", name: "prod", accessKeyID: "AKID", secretRef: "s", region: "eu-west-1")])
         var item = original
         if let credential {
             doc.credentials = [credential]
@@ -11,7 +11,7 @@ final class RDPPlanTests: XCTestCase {
         }
         doc.items = [item]
         return try RDPPlan.build(item: item, in: doc, localPort: 50001,
-                                 options: LaunchOptions(sshPath: "/usr/bin/ssh", awsPath: "aws", askpassExecutable: "/askpass"))
+                                 options: LaunchOptions(sshPath: "/usr/bin/ssh", ssmExecutable: "/mei", askpassExecutable: "/askpass"))
     }
 
     func testDirect() throws {
@@ -28,26 +28,26 @@ final class RDPPlanTests: XCTestCase {
     func testSSMToAnotherHost() throws {
         var item = Item(type: .rdp, name: "admin", host: "172.16.0.5")
         item.settings.transport = Transport(kind: .ssm, target: "i-0abc", ssmMode: .ssh)
-        item.settings.aws = AWSSettings(profile: "prod", region: "eu-central-1")
+        item.settings.aws = AWSSettings(key: "k", region: "eu-central-1")
         let plan = try plan(item)
         XCTAssertEqual(plan.connectHost, "127.0.0.1")
         XCTAssertEqual(plan.connectPort, 50001)
         XCTAssertEqual(plan.serverName, "172.16.0.5")
         XCTAssertEqual(plan.helper?.arguments, [
-            "ssm", "start-session", "--target", "i-0abc",
-            "--document-name", "AWS-StartPortForwardingSessionToRemoteHost",
-            "--parameters", "host=172.16.0.5,portNumber=3389,localPortNumber=50001",
-            "--profile", "prod", "--region", "eu-central-1"])
+            "--ssm-session", "--region", "eu-central-1", "--target", "i-0abc",
+            "--document", "AWS-StartPortForwardingSessionToRemoteHost", "--parameter", "host=172.16.0.5",
+            "--parameter", "localPortNumber=50001", "--parameter", "portNumber=3389"])
     }
 
     func testSSMToTheInstanceItself() throws {
         var item = Item(type: .rdp, name: "admin")
         item.settings.transport = Transport(kind: .ssm, target: "i-0abc")
         item.settings.port = 3390
+        item.settings.awsKey = "k"
         let plan = try plan(item)
         XCTAssertEqual(plan.serverName, "i-0abc")
-        XCTAssertEqual(plan.helper.map { Array($0.arguments.suffix(3)) }, [
-            "AWS-StartPortForwardingSession", "--parameters", "portNumber=3390,localPortNumber=50001"])
+        XCTAssertEqual(plan.helper.map { Array($0.arguments.suffix(5)) }, [
+            "AWS-StartPortForwardingSession", "--parameter", "localPortNumber=50001", "--parameter", "portNumber=3390"])
     }
 
     func testSSHJump() throws {

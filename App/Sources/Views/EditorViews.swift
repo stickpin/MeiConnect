@@ -110,21 +110,24 @@ struct ItemEditorView: View {
         Binding(get: { changedLogin ?? startLogin ?? firstLogin }, set: { changedLogin = $0 })
     }
 
-    private var firstLogin: LoginDraft { LoginDraft(start.settings, inheritsLogin: inheritedLogin != nil) }
+    private var firstLogin: LoginDraft { LoginDraft(start.settings, inheritsLogin: inheritedLogin != nil, hasSecret: { document?.hasSecret($0) ?? false }) }
 
     private func save() {
         var item = item
+        var secrets: [String: String] = [:]
         if let changedLogin, changedLogin != startLogin {
             var others = document
             if !isNew { others?.remove(id: item.id) }
+            secrets = changedLogin.apply(to: &item.settings, inheritsLogin: inheritedLogin != nil, sharedRefs: Set(others?.secretRefs ?? []))
+        }
+        if isNew || item != start || !secrets.isEmpty {
             do {
-                try changedLogin.apply(to: &item.settings, inheritsLogin: inheritedLogin != nil, sharedRefs: Set(others?.secretRefs ?? []))
+                try model.commit(item, ref: ref, isNew: isNew, secrets: secrets)
             } catch {
                 keychainError = "Could not save to the Keychain: \(error.localizedDescription)"
                 return
             }
         }
-        if isNew || item != start { model.commit(item, ref: ref, isNew: isNew) }
         dismiss()
     }
 
@@ -156,14 +159,12 @@ struct ItemEditorView: View {
                 LoginSection(draft: login, port: $item.settings.port, type: item.type, credentials: document?.credentials ?? [],
                              inherited: inherited, inheritedLogin: inheritedLogin,
                              portPrompt: prompt(inherited.port.map(String.init), fallback: String(item.type.defaultPort)),
+                             storedText: document?.storedText ?? "",
                              showsKey: item.type != .rdp || effectiveTransport?.kind == .sshJump || !login.wrappedValue.keyPath.isEmpty)
 
                 // A folder's values are for the connections in it.
                 if item.type == .folder || item.usesAWS(with: effectiveTransport) {
-                    Section("AWS") {
-                        TextField("Profile", text: $item.settings.awsProfile.orEmpty, prompt: prompt(inherited.aws?.profile, fallback: "default"))
-                        TextField("Region", text: $item.settings.awsRegion.orEmpty, prompt: prompt(inherited.aws?.region, fallback: "from profile"))
-                    }
+                    AWSSection(settings: $item.settings, documentID: ref.documentID, inherited: inherited.aws)
                 }
 
                 if item.type == .rdp {
@@ -251,7 +252,7 @@ struct ItemEditorView: View {
                         Text("Session Manager shell").tag(Optional(SSMMode.shell))
                     }
                 }
-                Text("Uses the AWS CLI and session-manager-plugin from your PATH. MeiConnect will bundle the plugin in a later milestone.")
+                Text("MeiConnect starts the session itself, with the access key chosen under AWS below.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -458,13 +459,12 @@ struct DocumentEditorView: View {
                 }
                 Section("Defaults for every connection") {
                     TextField("User", text: $settings.user.orEmpty)
-                    TextField("AWS profile", text: $settings.awsProfile.orEmpty)
-                    TextField("AWS region", text: $settings.awsRegion.orEmpty)
                     Picker("Credential", selection: $settings.credential) {
                         Text("None").tag(String?.none)
                         ForEach(model.document(id: documentID)?.document.credentials ?? []) { Text($0.name).tag(Optional($0.id)) }
                     }
                 }
+                AWSSection(settings: $settings, documentID: documentID, inherited: nil)
             }
             .formStyle(.grouped)
             HStack {
@@ -482,7 +482,7 @@ struct DocumentEditorView: View {
             }
             .padding()
         }
-        .resizableWindow("documentEditor", min: CGSize(width: 520, height: 440), first: CGSize(width: 600, height: 480))
+        .resizableWindow("documentEditor", min: CGSize(width: 520, height: 440), first: CGSize(width: 600, height: 540))
         .onAppear {
             if let doc = model.document(id: documentID)?.document {
                 name = doc.name
@@ -492,8 +492,39 @@ struct DocumentEditorView: View {
     }
 }
 
+/// The AWS access key and region that connections over AWS SSM use.
+struct AWSSection: View {
+    @Environment(AppModel.self) private var model
+    @Binding var settings: ItemSettings
+    let documentID: String
+    let inherited: AWSSettings?
+    @State private var showsCredentials = false
+
+    private var document: MeiDocument? { model.document(id: documentID)?.document }
+    private var keys: [AWSKey] { document?.awsKeys ?? [] }
+    private var key: AWSKey? { document?.awsKey(withID: settings.awsKey ?? inherited?.key) }
+
+    var body: some View {
+        Section("AWS") {
+            HStack {
+                Picker("Access key", selection: $settings.awsKey) {
+                    Text(document?.awsKey(withID: inherited?.key).map { "Inherit (\($0.name))" } ?? "None").tag(String?.none)
+                    ForEach(keys) { Text($0.name).tag(Optional($0.id)) }
+                }
+                Button(keys.isEmpty ? "Add…" : "Edit…") { showsCredentials = true }
+                    .help("The access keys are under Credentials")
+            }
+            TextField("Region", text: $settings.awsRegion.orEmpty,
+                      prompt: Text(inherited?.region.map { "\($0) (inherited)" } ?? key?.region.map { "\($0) (from the access key)" } ?? "such as eu-central-1"))
+        }
+        .sheet(isPresented: $showsCredentials) {
+            CredentialsEditorView(documentID: documentID, start: .awsKey(key?.id ?? keys.first?.id))
+        }
+    }
+}
+
 extension Item {
-    /// Whether connecting runs the AWS CLI, so that its profile and region matter.
+    /// Whether connecting starts AWS SSM sessions, so that the access key and region matter.
     func usesAWS(with transport: Transport?) -> Bool {
         transport?.kind == .ssm || (type == .tunnel && tunnel?.usesSSMPortForwarding == true)
     }

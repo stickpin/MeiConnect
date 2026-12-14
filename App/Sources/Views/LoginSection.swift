@@ -2,7 +2,7 @@ import AppKit
 import MeiConnectCore
 import SwiftUI
 
-/// The login in an item's editor while it is being edited. Typed passwords go to the Keychain
+/// The login in an item's editor while it is being edited. Typed passwords are stored
 /// when the item is saved, and only then.
 struct LoginDraft: Equatable {
     enum Choice: Hashable {
@@ -17,14 +17,14 @@ struct LoginDraft: Equatable {
     var passphrase = ""
     var hasPassword: Bool
     var hasPassphrase: Bool
-    /// Set by Remove. A password that is only missing from this Mac's Keychain stays in the document.
+    /// Set by Remove. A password that is only missing on this Mac keeps its name in the document.
     var removesPassword = false
     var removesPassphrase = false
     /// A user name beside a credential, or beside what the folder provides.
     var otherUser: String
 
     /// - Parameter inheritsLogin: whether folders or the document provide a login.
-    init(_ settings: ItemSettings, inheritsLogin: Bool) {
+    init(_ settings: ItemSettings, inheritsLogin: Bool, hasSecret: (String?) -> Bool) {
         let user = settings.user ?? ""
         let login = settings.login
         if let id = settings.credential {
@@ -37,14 +37,16 @@ struct LoginDraft: Equatable {
         let isOwn = choice == .own
         username = isOwn ? (user.isEmpty ? login?.username ?? "" : user) : ""
         keyPath = login?.keyPath ?? ""
-        hasPassword = login?.secretRef.map(Keychain.exists(account:)) ?? false
-        hasPassphrase = login?.passphraseRef.map(Keychain.exists(account:)) ?? false
+        hasPassword = hasSecret(login?.secretRef)
+        hasPassphrase = hasSecret(login?.passphraseRef)
         otherUser = isOwn ? "" : user
     }
 
-    /// Writes the login into `settings`, and its passwords into the Keychain.
-    /// - Parameter sharedRefs: Keychain items that other connections use too, such as after duplicating one.
-    func apply(to settings: inout ItemSettings, inheritsLogin: Bool, sharedRefs: Set<String>) throws {
+    /// Writes the login into `settings`.
+    /// - Parameter sharedRefs: stored passwords that other connections use too, such as after duplicating one.
+    /// - Returns: the typed passwords, to be stored under their names.
+    func apply(to settings: inout ItemSettings, inheritsLogin: Bool, sharedRefs: Set<String>) -> [String: String] {
+        var secrets: [String: String] = [:]
         let old = settings.login
         settings.credential = nil
         settings.login = nil
@@ -56,19 +58,21 @@ struct LoginDraft: Equatable {
             settings.user = nil
             var login = Credential(id: old?.id ?? Item.newID(), name: "", username: username.isEmpty ? nil : username,
                                    keyPath: keyPath.trimmingCharacters(in: .whitespaces).isEmpty ? nil : keyPath)
-            login.secretRef = try Self.store(password, keep: !removesPassword, old: old?.secretRef, kind: "password", sharedRefs)
+            login.secretRef = Self.name(password, keep: !removesPassword, old: old?.secretRef, kind: "password", sharedRefs, &secrets)
             if login.hasKey {
-                login.passphraseRef = try Self.store(passphrase, keep: !removesPassphrase, old: old?.passphraseRef, kind: "passphrase", sharedRefs)
+                login.passphraseRef = Self.name(passphrase, keep: !removesPassphrase, old: old?.passphraseRef, kind: "passphrase", sharedRefs, &secrets)
             }
             // An empty login still means something when there is one to inherit: not to use that.
             if inheritsLogin || login != Credential(id: login.id, name: "") { settings.login = login }
         }
+        return secrets
     }
 
-    private static func store(_ secret: String, keep: Bool, old: String?, kind: String, _ sharedRefs: Set<String>) throws -> String? {
+    private static func name(_ secret: String, keep: Bool, old: String?, kind: String, _ sharedRefs: Set<String>,
+                             _ secrets: inout [String: String]) -> String? {
         guard !secret.isEmpty else { return keep ? old : nil }
         let ref = old.flatMap { sharedRefs.contains($0) ? nil : $0 } ?? "login-\(Item.newID())-\(kind)"
-        try Keychain.save(secret, account: ref)
+        secrets[ref] = secret
         return ref
     }
 }
@@ -82,6 +86,7 @@ struct LoginSection: View {
     /// What the inherited login is called, if there is one.
     let inheritedLogin: String?
     let portPrompt: Text
+    let storedText: String
     /// RDP needs a key only for a jump host.
     let showsKey: Bool
 
@@ -141,7 +146,7 @@ struct LoginSection: View {
     private func secret(_ label: String, _ text: Binding<String>, _ exists: Bool, _ removes: Binding<Bool>, empty: String) -> some View {
         let isStored = exists && !removes.wrappedValue
         return HStack {
-            SecureField(label, text: text, prompt: Text(isStored ? "stored in Keychain (type to replace)" : empty))
+            SecureField(label, text: text, prompt: Text(isStored ? storedText : empty))
             if isStored { Button("Remove") { removes.wrappedValue = true } }
         }
     }

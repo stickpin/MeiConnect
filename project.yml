@@ -24,6 +24,15 @@ targets:
       - name: Add SwiftTerm's license
         script: cp "$SRCROOT/App/Licenses/SwiftTerm.txt" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/licenses/SwiftTerm.txt"
         basedOnDependencyAnalysis: false
+      - name: Add the Session Manager plugin
+        # Made by scripts/build-session-manager-plugin.sh. It keeps Amazon's signature.
+        script: |
+          set -e
+          PLUGIN="$SRCROOT/build/deps/session-manager-plugin"
+          mkdir -p "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+          cp -f "$PLUGIN/session-manager-plugin" "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers/"
+          cp -f "$PLUGIN/licenses/"*.txt "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/licenses/"
+        basedOnDependencyAnalysis: false
     dependencies:
       - package: MeiConnectCore
       - package: SwiftTerm

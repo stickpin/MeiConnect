@@ -52,16 +52,37 @@ public enum TunnelMode: String, Codable, CaseIterable, Sendable {
 }
 
 public struct AWSSettings: Codable, Hashable, Sendable {
-    public var profile: String?
+    /// Id of an `AWSKey` in the document.
+    public var key: String?
+    /// Used instead of the key's own region.
     public var region: String?
 
-    public init(profile: String? = nil, region: String? = nil) {
-        self.profile = profile
+    public init(key: String? = nil, region: String? = nil) {
+        self.key = key
         self.region = region
     }
 
     func merged(over base: AWSSettings?) -> AWSSettings {
-        AWSSettings(profile: profile ?? base?.profile, region: region ?? base?.region)
+        AWSSettings(key: key ?? base?.key, region: region ?? base?.region)
+    }
+}
+
+/// An AWS access key that connections over AWS SSM use. Its secret is stored like a password.
+public struct AWSKey: Codable, Hashable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var accessKeyID: String
+    /// Name of the stored Secret Access Key.
+    public var secretRef: String?
+    /// The region of connections that do not set one.
+    public var region: String?
+
+    public init(id: String = Item.newID(), name: String, accessKeyID: String = "", secretRef: String? = nil, region: String? = nil) {
+        self.id = id
+        self.name = name
+        self.accessKeyID = accessKeyID
+        self.secretRef = secretRef
+        self.region = region
     }
 }
 
@@ -106,15 +127,15 @@ public struct Settings: Codable, Hashable, Sendable {
 
     public var isEmpty: Bool { self == Settings() }
 
-    /// `aws.profile` and `aws.region` for editing: `aws` goes away when both are empty.
-    public var awsProfile: String? {
-        get { aws?.profile }
-        set { if newValue != aws?.profile { setAWS(AWSSettings(profile: newValue, region: aws?.region)) } }
+    /// `aws.key` and `aws.region` for editing: `aws` goes away when both are empty.
+    public var awsKey: String? {
+        get { aws?.key }
+        set { if newValue != aws?.key { setAWS(AWSSettings(key: newValue, region: aws?.region)) } }
     }
 
     public var awsRegion: String? {
         get { aws?.region }
-        set { if newValue != aws?.region { setAWS(AWSSettings(profile: aws?.profile, region: newValue)) } }
+        set { if newValue != aws?.region { setAWS(AWSSettings(key: aws?.key, region: newValue)) } }
     }
 
     private mutating func setAWS(_ new: AWSSettings) {
@@ -438,16 +459,16 @@ public struct Item: Codable, Hashable, Identifiable, Sendable {
 
 /// A reusable login: a username with a password, a private key, or both
 /// (as when a server asks for a key and then a password).
-/// Secrets live in the macOS Keychain; the document stores only their Keychain names.
+/// It holds only the names of its secrets. They are in the macOS Keychain, or in the document's `secrets`.
 public struct Credential: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String
     public var username: String?
-    /// Keychain account holding the password, if one is stored.
+    /// Name of the stored secret holding the password, if one is stored.
     public var secretRef: String?
     /// Private key path, such as `~/.ssh/id_ed25519`.
     public var keyPath: String?
-    /// Keychain account holding the private key's passphrase, if one is stored.
+    /// Name of the stored secret holding the private key's passphrase, if one is stored.
     public var passphraseRef: String?
 
     public init(id: String = Item.newID(), name: String, username: String? = nil,

@@ -5,7 +5,7 @@ import MeiConnectCore
 /// MeiConnect's own binary doubles as OpenSSH's `SSH_ASKPASS` helper.
 ///
 /// OpenSSH runs it with the prompt as its argument and reads the answer from stdout.
-/// Passwords and passphrases come from the Keychain; anything else (such as
+/// Passwords and passphrases come from the Keychain or the open document; anything else (such as
 /// "Are you sure you want to continue connecting (yes/no/[fingerprint])?") is shown
 /// to the user in a dialog, never answered automatically.
 enum Askpass {
@@ -25,7 +25,7 @@ enum Askpass {
         // start with "(user@host)", so a server can never be handed the key passphrase.
         let ref = prompt.hasPrefix("Enter passphrase for") ? env[askpassPassphraseRefKey]
             : (lower.contains("password") ? env[askpassSecretRefKey] : nil)
-        if let ref, !ref.isEmpty, let secret = try? Keychain.read(account: ref) {
+        if let ref, !ref.isEmpty, let secret = SecretServer.read(ref) {
             return answer(secret)
         }
         // No stored secret (or an unexpected prompt such as a one-time code): ask the user.

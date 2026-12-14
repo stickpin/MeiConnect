@@ -33,7 +33,7 @@ final class EncryptedFileTests: XCTestCase {
             edit(&json)
             return try JSONSerialization.data(withJSONObject: json)
         }
-        let newer = try change { $0["format"] = "meiconnect-encrypted/2" }
+        let newer = try change { $0["format"] = "meiconnect-encrypted/9" }
         XCTAssertTrue(EncryptedFile.isEncrypted(newer))
         XCTAssertThrowsError(try EncryptedFile.derivation(of: newer)) { XCTAssertEqual($0 as? EncryptedFileError, .newerVersion) }
         let endless = try change { $0["kdf"] = ["name": "PBKDF2-HMAC-SHA256", "iterations": 4_000_000_000, "salt": Data(count: 32).base64EncodedString()] }

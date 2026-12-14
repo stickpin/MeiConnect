@@ -46,8 +46,9 @@ struct InspectorView: View {
                     inherited: own.credential == nil && effective.credential != nil)
                 if effective.login?.hasKey == true { row("Key file", effective.login?.keyPath, inherited: own.login == nil) }
                 if item.type == .folder || item.usesAWS(with: effective.transport) {
-                    row("AWS profile", effective.aws?.profile, inherited: own.aws?.profile == nil && effective.aws?.profile != nil)
-                    row("AWS region", effective.aws?.region, inherited: own.aws?.region == nil && effective.aws?.region != nil)
+                    row("AWS access key", doc.awsKey(withID: effective.aws?.key)?.name, inherited: own.aws?.key == nil && effective.aws?.key != nil)
+                    row("AWS region", effective.aws?.region ?? doc.awsKey(withID: effective.aws?.key)?.region,
+                        inherited: own.aws?.region == nil && effective.aws?.region != nil)
                 }
             }
             if item.type == .ssh || item.type == .tunnel, case let forwards = item.effectiveForwards, !forwards.isEmpty {

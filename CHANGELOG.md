@@ -2,6 +2,13 @@
 
 Each section is also the release note that the app shows for an update.
 
+## Unreleased
+
+- AWS Session Manager works without the AWS CLI. Amazon's plugin is inside the app, for Apple silicon and Intel.
+- AWS access keys are credentials now, chosen in a connection or a folder. Profiles from `~/.aws` are no longer used: connections over AWS SSM need an access key once.
+- An encrypted connection file can keep your passwords and AWS keys, so that it works on another Mac.
+- Move or copy connections and folders to another open document, with everything they need.
+
 ## 1.0
 
 The first release.

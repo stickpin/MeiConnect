@@ -2,7 +2,8 @@ import XCTest
 @testable import MeiConnectCore
 
 final class CommandTests: XCTestCase {
-    let options = LaunchOptions(sshPath: "/usr/bin/ssh", awsPath: "aws", controlDirectory: nil, askpassExecutable: "/Apps/MeiConnect", extraPath: ["/opt/homebrew/bin"])
+    let options = LaunchOptions(sshPath: "/usr/bin/ssh", ssmExecutable: "/Apps/Mei Connect", controlDirectory: nil, askpassExecutable: "/Apps/MeiConnect")
+    let key = AWSKey(id: "k", name: "prod", accessKeyID: "AKID", secretRef: "s", region: "eu-west-1")
 
     func testDirectSSH() throws {
         let item = Item(type: .ssh, name: "web", host: "web.local", settings: Settings(user: "deploy", port: 2200))
@@ -11,7 +12,6 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(cmd.executable, "/usr/bin/ssh")
         XCTAssertEqual(Array(cmd.arguments.suffix(3)), ["-p", "2200", "deploy@web.local"])
         XCTAssertTrue(cmd.environment.isEmpty)
-        XCTAssertTrue(cmd.pathPrefix.isEmpty)
     }
 
     func testJumpHostAndKeyCredential() throws {
@@ -47,15 +47,16 @@ final class CommandTests: XCTestCase {
         XCTAssertTrue(cmd.arguments.contains("PreferredAuthentications=keyboard-interactive,password"))
     }
 
-    func testSSHOverSSMUsesProxyCommandWithInheritedProfile() throws {
+    func testSSHOverSSMUsesProxyCommandWithInheritedKey() throws {
         let item = Item(type: .ssh, name: "i", settings: Settings(transport: Transport(kind: .ssm, target: "i-0abc", ssmMode: .ssh)))
-        let folder = Item(type: .folder, name: "AWS", settings: Settings(aws: AWSSettings(profile: "prod sso", region: "eu-west-1"), user: "ec2-user"), children: [item])
-        let doc = MeiDocument(name: "t", items: [folder])
+        let folder = Item(type: .folder, name: "AWS", settings: Settings(aws: AWSSettings(key: "k"), user: "ec2-user"), children: [item])
+        let doc = MeiDocument(name: "t", items: [folder], awsKeys: [key])
         let cmd = try TerminalCommandBuilder.build(item: item, in: doc, options: options)
         let proxy = cmd.arguments.first { $0.hasPrefix("ProxyCommand=") }
-        XCTAssertEqual(proxy, "ProxyCommand=aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p --profile 'prod sso' --region eu-west-1")
+        XCTAssertEqual(proxy, "ProxyCommand='/Apps/Mei Connect' --ssm-session --region eu-west-1 --target %h --document AWS-StartSSHSession --parameter portNumber=%p")
         XCTAssertEqual(cmd.arguments.last, "ec2-user@i-0abc")
-        XCTAssertEqual(cmd.pathPrefix, ["/opt/homebrew/bin"])
+        XCTAssertEqual(cmd.environment[awsKeyIDKey], "AKID")
+        XCTAssertEqual(cmd.environment[awsSecretRefKey], "s")
     }
 
     func testPortForwards() throws {
@@ -92,19 +93,22 @@ final class CommandTests: XCTestCase {
     }
 
     func testSSMTunnelItemRunsOneSessionPerForward() throws {
-        let item = Item(type: .tunnel, name: "db", settings: Settings(aws: AWSSettings(profile: "p", region: "eu-central-1"),
+        let item = Item(type: .tunnel, name: "db", settings: Settings(aws: AWSSettings(key: "k", region: "eu-central-1"),
                                                                        transport: Transport(kind: .ssm, target: "i-1")),
                         tunnel: TunnelSpec(mode: .ssmRemoteHost), forwards: [
             PortForward(sourcePort: 15432, destination: "db.internal:5432"),
             PortForward(sourcePort: 8080, destination: "localhost:80")
         ])
-        let commands = try TunnelCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item]), options: options)
+        let commands = try TunnelCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item], awsKeys: [key]), options: options)
         XCTAssertEqual(commands.count, 2)
-        let first = commands[0].arguments.joined(separator: " ")
-        XCTAssertTrue(first.contains("--target i-1 --document-name AWS-StartPortForwardingSessionToRemoteHost"))
-        XCTAssertTrue(first.contains("host=db.internal,portNumber=5432,localPortNumber=15432"))
-        XCTAssertTrue(first.contains("--profile p --region eu-central-1"))
-        XCTAssertTrue(commands[1].arguments.joined(separator: " ").contains("AWS-StartPortForwardingSession --parameters portNumber=80,localPortNumber=8080"))
+        let first = try XCTUnwrap(SSMSession.parse(commands[0].arguments))
+        XCTAssertEqual(first.region, "eu-central-1")
+        XCTAssertEqual(first.session, SSMSession(target: "i-1", documentName: "AWS-StartPortForwardingSessionToRemoteHost",
+                                                 parameters: ["host": "db.internal", "portNumber": "5432", "localPortNumber": "15432"]))
+        XCTAssertEqual(SSMSession.parse(commands[1].arguments)?.session.parameters, ["portNumber": "80", "localPortNumber": "8080"])
+        XCTAssertThrowsError(try TunnelCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item]), options: options)) {
+            XCTAssertEqual($0 as? CommandError, .missingAWSKey)
+        }
 
         var remote = item
         remote.forwards = [PortForward(location: .remote, sourcePort: 9000, destination: "x:1")]
@@ -172,10 +176,10 @@ final class CommandTests: XCTestCase {
     }
 
     func testSSMShell() throws {
-        let item = Item(type: .ssh, name: "i", settings: Settings(aws: AWSSettings(profile: "p"), transport: Transport(kind: .ssm, target: "i-0abc", ssmMode: .shell)))
-        let cmd = try TerminalCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item]), options: options)
-        XCTAssertEqual(cmd.executable, "aws")
-        XCTAssertEqual(cmd.arguments, ["ssm", "start-session", "--target", "i-0abc", "--profile", "p"])
+        let item = Item(type: .ssh, name: "i", settings: Settings(aws: AWSSettings(key: "k"), transport: Transport(kind: .ssm, target: "i-0abc", ssmMode: .shell)))
+        let cmd = try TerminalCommandBuilder.build(item: item, in: MeiDocument(name: "t", items: [item], awsKeys: [key]), options: options)
+        XCTAssertEqual(cmd.executable, "/Apps/Mei Connect")
+        XCTAssertEqual(cmd.arguments, ["--ssm-session", "--region", "eu-west-1", "--target", "i-0abc"])
     }
 
     func testErrors() {
@@ -195,8 +199,8 @@ final class CommandTests: XCTestCase {
     }
 
     func testShellLineAndProcessEnvironment() {
-        let cmd = TerminalCommand(executable: "/usr/bin/ssh", arguments: ["a b"], environment: ["K": "v v"], pathPrefix: ["/opt/x"])
-        XCTAssertEqual(cmd.shellLine, "env PATH=/opt/x:\"$PATH\" 'K=v v' /usr/bin/ssh 'a b'")
-        XCTAssertEqual(cmd.processEnvironment(base: ["PATH": "/usr/bin"])["PATH"], "/opt/x:/usr/bin")
+        let cmd = TerminalCommand(executable: "/usr/bin/ssh", arguments: ["a b"], environment: ["K": "v v"])
+        XCTAssertEqual(cmd.shellLine, "env 'K=v v' /usr/bin/ssh 'a b'")
+        XCTAssertEqual(cmd.processEnvironment(base: ["PATH": "/usr/bin"]), ["PATH": "/usr/bin", "K": "v v"])
     }
 }

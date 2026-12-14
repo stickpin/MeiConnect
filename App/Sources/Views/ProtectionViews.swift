@@ -105,6 +105,7 @@ struct ProtectionView: View {
     @State private var new = ""
     @State private var again = ""
     @State private var useTouchID = false
+    @State private var keepsSecrets = true
     @State private var isWorking = false
     @State private var message: String?
 
@@ -123,7 +124,14 @@ struct ProtectionView: View {
                 } header: {
                     Text("“\(open?.document.name ?? "")” \(isEncrypted ? "is encrypted" : "is not encrypted")")
                 } footer: {
-                    Text("The whole file is encrypted with this password (AES-256). Nobody can recover it: if you forget it, the connections in the file are lost. The passwords of your credentials stay in the macOS Keychain and are never in the file.")
+                    Text("The whole file is encrypted with this password (AES-256). Nobody can recover it: if you forget it, the connections in the file are lost.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Section {
+                    Toggle("Keep passwords in this file", isOn: $keepsSecrets).disabled(isWorking)
+                } footer: {
+                    Text("The passwords of your connections and your AWS keys are then inside the encrypted file, so it works on another Mac too. Whoever has the file and its password has all of them. Otherwise they stay in the macOS Keychain of this Mac.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -155,9 +163,25 @@ struct ProtectionView: View {
             }
             .padding()
         }
-        .frame(width: 480, height: 400)
+        .frame(width: 480, height: 520)
         .onAppear {
             useTouchID = TouchID.isAvailable && (open?.key.map { TouchID.hasKey(for: $0.derivation) } ?? true)
+            keepsSecrets = isEncrypted ? open?.document.keepsSecrets == true : true
+        }
+        .onChange(of: keepsSecrets) { _, on in
+            // Like Touch ID below: at once, or with "Encrypt".
+            guard isEncrypted, !isWorking, open?.document.keepsSecrets != on else { return }
+            isWorking = true
+            message = nil
+            Task { @MainActor in
+                do {
+                    try await model.setKeepsSecrets(on, documentID: documentID)
+                } catch {
+                    message = "The passwords were not moved: \(error.localizedDescription)"
+                }
+                keepsSecrets = open?.document.keepsSecrets == true
+                isWorking = false
+            }
         }
         .onChange(of: useTouchID) { _, on in
             // An encrypted document changes at once; otherwise the choice waits for "Encrypt".
@@ -176,12 +200,14 @@ struct ProtectionView: View {
             message = "The two new passwords are not the same."
             return
         }
+        let moves = password != nil && !isEncrypted && keepsSecrets
         isWorking = true
         message = nil
         Task { @MainActor in
             do {
                 try await model.checkPassword(current, documentID: documentID)
                 try await model.setPassword(password, documentID: documentID, useTouchID: useTouchID)
+                if moves { try await model.setKeepsSecrets(true, documentID: documentID) }
                 dismiss()
             } catch {
                 message = error.localizedDescription

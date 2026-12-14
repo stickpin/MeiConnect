@@ -79,6 +79,8 @@ public enum EncryptedFileError: Error, Equatable, LocalizedError {
 /// encrypted with AES-256-GCM. The header is authenticated together with the content.
 public enum EncryptedFile {
     public static let formatID = "meiconnect-encrypted/1"
+    /// The same, for content that MeiConnect before 1.1 would lose when it saves: passwords and AWS keys.
+    public static let secretsFormatID = "meiconnect-encrypted/2"
     private static let formatPrefix = "meiconnect-encrypted/"
     private static let kdfName = "PBKDF2-HMAC-SHA256"
     private static let cipherName = "AES-256-GCM"
@@ -104,13 +106,18 @@ public enum EncryptedFile {
         return KeyDerivation(salt: envelope.kdf.salt, iterations: envelope.kdf.iterations)
     }
 
-    public static func seal(_ content: Data, with key: DocumentKey) throws -> Data {
-        let box = try AES.GCM.seal(content, using: SymmetricKey(data: key.bytes), authenticating: header(key.derivation))
+    public static func seal(_ document: MeiDocument, with key: DocumentKey) throws -> Data {
+        let needsNew = !document.secrets.isEmpty || document.keepsSecrets || !document.awsKeys.isEmpty
+        return try seal(document.encoded(withSecrets: true), with: key, format: needsNew ? secretsFormatID : formatID)
+    }
+
+    public static func seal(_ content: Data, with key: DocumentKey, format: String = formatID) throws -> Data {
+        let box = try AES.GCM.seal(content, using: SymmetricKey(data: key.bytes), authenticating: header(key.derivation, format))
         guard let combined = box.combined else { throw EncryptedFileError.damaged }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(Envelope(
-            format: formatID,
+            format: format,
             kdf: .init(name: kdfName, iterations: key.derivation.iterations, salt: key.derivation.salt),
             cipher: cipherName, data: combined))
     }
@@ -120,7 +127,7 @@ public enum EncryptedFile {
         let derivation = KeyDerivation(salt: envelope.kdf.salt, iterations: envelope.kdf.iterations)
         guard let box = try? AES.GCM.SealedBox(combined: envelope.data) else { throw EncryptedFileError.damaged }
         do {
-            return try AES.GCM.open(box, using: SymmetricKey(data: key.bytes), authenticating: header(derivation))
+            return try AES.GCM.open(box, using: SymmetricKey(data: key.bytes), authenticating: header(derivation, envelope.format))
         } catch {
             // GCM cannot tell a wrong key from changed content.
             throw EncryptedFileError.wrongPassword
@@ -131,7 +138,7 @@ public enum EncryptedFile {
         guard let probe = try? JSONDecoder().decode(Probe.self, from: data), probe.format.hasPrefix(formatPrefix) else {
             throw EncryptedFileError.damaged
         }
-        guard probe.format == formatID else { throw EncryptedFileError.newerVersion }
+        guard [formatID, secretsFormatID].contains(probe.format) else { throw EncryptedFileError.newerVersion }
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
               envelope.kdf.name == kdfName, envelope.cipher == cipherName,
               envelope.kdf.salt.count >= 16, allowedIterations.contains(envelope.kdf.iterations)
@@ -139,7 +146,7 @@ public enum EncryptedFile {
         return envelope
     }
 
-    private static func header(_ derivation: KeyDerivation) -> Data {
-        Data("\(formatID)|\(kdfName)|\(derivation.iterations)|\(derivation.salt.base64EncodedString())|\(cipherName)".utf8)
+    private static func header(_ derivation: KeyDerivation, _ format: String) -> Data {
+        Data("\(format)|\(kdfName)|\(derivation.iterations)|\(derivation.salt.base64EncodedString())|\(cipherName)".utf8)
     }
 }

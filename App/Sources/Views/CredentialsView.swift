@@ -2,14 +2,23 @@ import AppKit
 import MeiConnectCore
 import SwiftUI
 
-/// A document's credentials: the list on the left, the selected one on the right.
+/// A document's credentials and AWS access keys: the list on the left, the selected one on the right.
 struct CredentialsEditorView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    enum Start {
+        case first
+        /// An AWS key, or a new one.
+        case awsKey(String?)
+    }
+
     let documentID: String
+    var start = Start.first
     @State private var search = ""
     /// The credential being edited. A new one is only in the document once it is saved.
     @State private var draft: Credential?
+    /// The same for an AWS access key. Only one of the two is set; `password` is then its secret.
+    @State private var awsDraft: AWSKey?
     @State private var password = ""
     @State private var passphrase = ""
     @State private var hasStoredPassword = false
@@ -20,13 +29,21 @@ struct CredentialsEditorView: View {
     private var credentials: [Credential] { document?.credentials ?? [] }
     private var saved: Credential? { credentials.first { $0.id == draft?.id } }
     private var isNew: Bool { draft != nil && saved == nil }
+    private var awsKeys: [AWSKey] { document?.awsKeys ?? [] }
+    private var savedAWS: AWSKey? { awsKeys.first { $0.id == awsDraft?.id } }
 
     private var hasChanges: Bool {
+        if let awsDraft { return !password.isEmpty || awsDraft != (savedAWS ?? AWSKey(id: awsDraft.id, name: "")) }
         guard let draft else { return false }
         return !password.isEmpty || !passphrase.isEmpty || draft != (saved ?? Credential(id: draft.id, name: ""))
     }
 
-    private var canSave: Bool { hasChanges && !(draft?.name.trimmingCharacters(in: .whitespaces).isEmpty ?? true) }
+    private var canSave: Bool {
+        if let awsDraft {
+            guard !awsDraft.accessKeyID.isEmpty, !password.isEmpty || awsDraft.secretRef != nil else { return false }
+        }
+        return hasChanges && !((draft?.name ?? awsDraft?.name)?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,7 +51,7 @@ struct CredentialsEditorView: View {
                 Image(systemName: "key.horizontal").font(.system(size: 22)).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Credentials").font(.title3.weight(.semibold))
-                    Text("Logins that the connections in “\(document?.name ?? "")” can use").foregroundStyle(.secondary)
+                    Text("Logins and AWS access keys that the connections in “\(document?.name ?? "")” can use").foregroundStyle(.secondary)
                 }
                 Spacer()
             }
@@ -54,14 +71,19 @@ struct CredentialsEditorView: View {
                 }
                 if hasChanges { Text("Unsaved changes").foregroundStyle(.secondary) }
                 Spacer()
-                Button("Revert") { load(saved) }.disabled(!hasChanges)
+                Button("Revert") { awsDraft == nil ? load(saved) : loadAWS(savedAWS) }.disabled(!hasChanges)
                 Button("Save") { save() }.keyboardShortcut(hasChanges ? .defaultAction : nil).disabled(!canSave)
                 Button("Done") { if settleChanges() { dismiss() } }.keyboardShortcut(hasChanges ? nil : .defaultAction)
             }
             .padding(14)
         }
         .resizableWindow("credentials", min: CGSize(width: 760, height: 500), first: CGSize(width: 880, height: 620))
-        .onAppear { load(credentials.first) }
+        .onAppear {
+            switch start {
+            case .first: credentials.isEmpty ? loadAWS(awsKeys.first) : load(credentials.first)
+            case .awsKey(let id): id == nil ? addNewAWS() : loadAWS(awsKeys.first { $0.id == id })
+            }
+        }
         .onExitCommand { if settleChanges() { dismiss() } }
     }
 
@@ -74,27 +96,56 @@ struct CredentialsEditorView: View {
         return isNew ? found + [draft!] : found
     }
 
+    private var shownAWS: [AWSKey] {
+        let found = awsKeys.filter { key in
+            search.isEmpty || [key.name, key.accessKeyID].contains { $0.localizedCaseInsensitiveContains(search) }
+        }
+        return awsDraft != nil && savedAWS == nil ? found + [awsDraft!] : found
+    }
+
     private var sidebar: some View {
         VStack(spacing: 0) {
             SearchField(text: $search).padding(10)
-            List(selection: Binding(get: { draft?.id }, set: select)) {
-                ForEach(shown) { cred in
-                    let selected = cred.id == draft?.id
-                    CredentialRow(credential: cred, isSelected: selected)
-                        .tag(cred.id)
+            List(selection: Binding(get: { draft?.id ?? awsDraft?.id }, set: select)) {
+                Section("Logins") {
+                    ForEach(shown) { cred in
+                        let selected = cred.id == draft?.id
+                        CredentialRow(credential: cred, isSelected: selected)
+                            .tag(cred.id)
+                            .listRowBackground(SelectionBackground(isSelected: selected))
+                    }
+                }
+                Section("AWS access keys") {
+                    ForEach(shownAWS) { key in
+                        let selected = key.id == awsDraft?.id
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(key.name.isEmpty ? "New access key" : key.name).lineLimit(1)
+                            Text(key.accessKeyID).font(.caption).opacity(0.7).lineLimit(1)
+                        }
+                        .foregroundStyle(selected ? Color.white : Color.primary)
+                        .padding(.vertical, 3)
+                        .tag(key.id)
                         .listRowBackground(SelectionBackground(isSelected: selected))
+                    }
                 }
             }
             .listStyle(.sidebar)
             Divider()
             HStack(spacing: 4) {
-                Button { addNew() } label: { Image(systemName: "plus").frame(width: 24, height: 20) }
-                    .help("New credential")
+                Menu {
+                    Button("New Login") { addNew() }
+                    Button("New AWS Access Key") { addNewAWS() }
+                } label: {
+                    Image(systemName: "plus").frame(width: 24, height: 20)
+                }
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("New credential")
                 Button { deleteSelected() } label: { Image(systemName: "minus").frame(width: 24, height: 20) }
                     .help("Delete the selected credential")
-                    .disabled(draft == nil)
+                    .disabled(draft == nil && awsDraft == nil)
                 Spacer()
-                Text("\(credentials.count)").font(.caption).foregroundStyle(.secondary)
+                Text("\(credentials.count + awsKeys.count)").font(.caption).foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
             .padding(.horizontal, 10)
@@ -103,7 +154,8 @@ struct CredentialsEditorView: View {
     }
 
     private func select(_ id: String?) {
-        guard let id, id != draft?.id, settleChanges() else { return }
+        guard let id, id != draft?.id, id != awsDraft?.id, settleChanges() else { return }
+        if let key = awsKeys.first(where: { $0.id == id }) { return loadAWS(key) }
         load(credentials.first { $0.id == id })
     }
 
@@ -143,7 +195,7 @@ struct CredentialsEditorView: View {
                 } header: {
                     Text("SSH private key")
                 } footer: {
-                    Text("With a key and a password, SSH tries the key first and then the password, so servers that require both work too. Passwords are kept in your macOS Keychain, never in the document file.")
+                    Text("With a key and a password, SSH tries the key first and then the password, so servers that require both work too. \(document?.keepsSecrets == true ? "Passwords are kept in this encrypted file." : "Passwords are kept in your macOS Keychain, never in the document file.")")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -155,12 +207,45 @@ struct CredentialsEditorView: View {
             }
             .formStyle(.grouped)
             .id(draft?.id)
+        } else if awsDraft != nil {
+            awsForm
         } else {
             VStack(spacing: 10) {
                 Text(credentials.isEmpty ? "No credentials yet" : "No credential selected").foregroundStyle(.secondary)
-                Button("New Credential") { addNew() }
+                Button("New Login") { addNew() }
+                Button("New AWS Access Key") { addNewAWS() }
             }
         }
+    }
+
+    private var awsForm: some View {
+        Form {
+            Section("General") {
+                TextField("Name", text: awsField(\.name), prompt: Text("such as Production")).focused($nameFocused)
+            }
+            Section {
+                TextField("Access Key ID", text: awsField(\.accessKeyID), prompt: Text("AKIA…"))
+                SecureField("Secret Access Key", text: $password, prompt: Text(hasStoredPassword ? document?.storedText ?? "" : "required"))
+                TextField("Region", text: awsField(\.region).orEmpty, prompt: Text("such as eu-central-1"))
+            } header: {
+                Text("AWS access key")
+            } footer: {
+                Text("For connections over AWS SSM. Choose it under AWS in a connection, or in a folder for everything inside. A connection or folder can set another region. MeiConnect does not read ~/.aws.\n\(document?.keepsSecrets == true ? "The secret is kept in this encrypted file." : "The secret is kept in your macOS Keychain, never in the document file.")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if savedAWS != nil {
+                Section("Used by") {
+                    Text(users.isEmpty ? "Nothing yet" : users.joined(separator: ", ")).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .id(awsDraft?.id)
+    }
+
+    private func awsField<T>(_ keyPath: WritableKeyPath<AWSKey, T>) -> Binding<T> {
+        Binding(get: { (awsDraft ?? AWSKey(name: ""))[keyPath: keyPath] }, set: { awsDraft?[keyPath: keyPath] = $0 })
     }
 
     private func field<T>(_ keyPath: WritableKeyPath<Credential, T>) -> Binding<T> {
@@ -168,7 +253,7 @@ struct CredentialsEditorView: View {
     }
 
     private func secretPrompt(_ isStored: Bool) -> Text {
-        Text(isStored ? "stored in Keychain (type to replace)" : "optional")
+        Text(isStored ? document?.storedText ?? "" : "optional")
     }
 
     private var keyIsMissing: Bool {
@@ -178,11 +263,12 @@ struct CredentialsEditorView: View {
 
     /// The document, folders and connections that name this credential themselves.
     private var users: [String] {
-        guard let document, let id = draft?.id else { return [] }
-        var names = document.settings.credential == id ? ["Whole document"] : []
+        guard let document, let id = draft?.id ?? awsDraft?.id else { return [] }
+        func uses(_ settings: ItemSettings) -> Bool { settings.credential == id || settings.awsKey == id }
+        var names = uses(document.settings) ? ["Whole document"] : []
         func walk(_ items: [Item]) {
             for item in items {
-                if item.settings.credential == id { names.append(item.name) }
+                if uses(item.settings) { names.append(item.name) }
                 walk(item.children ?? [])
             }
         }
@@ -194,10 +280,24 @@ struct CredentialsEditorView: View {
 
     private func load(_ cred: Credential?) {
         draft = cred
+        awsDraft = nil
         password = ""
         passphrase = ""
-        hasStoredPassword = cred?.secretRef.map(Keychain.exists(account:)) ?? false
-        hasStoredPassphrase = cred?.passphraseRef.map(Keychain.exists(account:)) ?? false
+        hasStoredPassword = document?.hasSecret(cred?.secretRef) ?? false
+        hasStoredPassphrase = document?.hasSecret(cred?.passphraseRef) ?? false
+    }
+
+    private func loadAWS(_ key: AWSKey?) {
+        load(nil)
+        awsDraft = key
+        hasStoredPassword = document?.hasSecret(key?.secretRef) ?? false
+    }
+
+    private func addNewAWS() {
+        guard settleChanges() else { return }
+        search = ""
+        loadAWS(AWSKey(name: ""))
+        nameFocused = true
     }
 
     private func addNew() {
@@ -227,40 +327,68 @@ struct CredentialsEditorView: View {
         }
     }
 
-    private var displayName: String { draft.map { $0.name.isEmpty ? "New credential" : $0.name } ?? "" }
+    private var displayName: String { (draft?.name ?? awsDraft?.name).map { $0.isEmpty ? "New credential" : $0 } ?? "" }
 
     @discardableResult
     private func save() -> Bool {
+        if awsDraft != nil { return saveAWS() }
         guard var cred = draft else { return false }
+        var secrets: [String: String] = [:]
         do {
             if !password.isEmpty {
                 // Never reuse the passphrase's Keychain item: migrated key credentials
                 // keep their passphrase under the old "cred-<id>" name.
                 var ref = cred.secretRef ?? "cred-\(cred.id)-password"
                 if ref == cred.passphraseRef { ref = "cred-\(cred.id)-password" }
-                try Keychain.save(password, account: ref)
+                secrets[ref] = password
                 cred.secretRef = ref
             }
             if !passphrase.isEmpty, cred.hasKey {
                 var ref = cred.passphraseRef ?? "cred-\(cred.id)-passphrase"
                 if ref == cred.secretRef { ref = "cred-\(cred.id)-passphrase" }
-                try Keychain.save(passphrase, account: ref)
+                secrets[ref] = passphrase
                 cred.passphraseRef = ref
             }
+            try store(cred, secrets: secrets)
         } catch {
-            let alert = NSAlert()
-            alert.messageText = "Could not save to the Keychain."
-            alert.informativeText = error.localizedDescription
-            alert.runModal()
-            return false
+            return failed(error)
         }
-        store(cred)
         load(cred)
         return true
     }
 
-    private func store(_ cred: Credential, removedSecrets: [String] = []) {
-        model.mutate(documentID, removedSecrets: removedSecrets) { doc in
+    private func saveAWS() -> Bool {
+        guard var key = awsDraft else { return false }
+        key.accessKeyID = key.accessKeyID.trimmingCharacters(in: .whitespacesAndNewlines)
+        key.region = key.region?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ref = key.secretRef ?? "aws-\(key.id)-secret"
+        key.secretRef = ref
+        let secret = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try model.mutate(documentID, storing: secret.isEmpty ? [:] : [ref: secret]) { doc in
+                if let index = doc.awsKeys.firstIndex(where: { $0.id == key.id }) {
+                    doc.awsKeys[index] = key
+                } else {
+                    doc.awsKeys.append(key)
+                }
+            }
+        } catch {
+            return failed(error)
+        }
+        loadAWS(key)
+        return true
+    }
+
+    private func failed(_ error: Error) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Could not save to the Keychain."
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
+        return false
+    }
+
+    private func store(_ cred: Credential, secrets: [String: String] = [:], removedSecrets: [String] = []) throws {
+        try model.mutate(documentID, storing: secrets, removedSecrets: removedSecrets) { doc in
             if let index = doc.credentials.firstIndex(where: { $0.id == cred.id }) {
                 doc.credentials[index] = cred
             } else {
@@ -275,7 +403,7 @@ struct CredentialsEditorView: View {
         cred.secretRef = nil
         draft?.secretRef = nil
         hasStoredPassword = false
-        store(cred, removedSecrets: [ref])
+        try? store(cred, removedSecrets: [ref])
     }
 
     private func removePassphrase() {
@@ -283,13 +411,20 @@ struct CredentialsEditorView: View {
         cred.passphraseRef = nil
         draft?.passphraseRef = nil
         hasStoredPassphrase = false
-        store(cred, removedSecrets: [ref])
+        try? store(cred, removedSecrets: [ref])
     }
 
     private func deleteSelected() {
-        guard let cred = saved else { return load(credentials.first) }
         let usage = users.isEmpty ? "" : users.count <= 5 ? " It is used by: \(users.joined(separator: ", "))."
             : " \(users.count) connections and folders use it, such as \(users.prefix(3).joined(separator: ", "))."
+        if awsDraft != nil {
+            if let key = savedAWS {
+                guard Confirmation.agreeToDelete(key.name, message: "Its stored secret is deleted too." + usage) else { return }
+                model.mutate(documentID) { $0.awsKeys.removeAll { $0.id == key.id } }
+            }
+            return loadAWS(awsKeys.first)
+        }
+        guard let cred = saved else { return load(credentials.first) }
         guard Confirmation.agreeToDelete(cred.name, message: "Its stored passwords are deleted too." + usage) else { return }
         let index = credentials.firstIndex { $0.id == cred.id } ?? 0
         model.mutate(documentID, removedSecrets: [cred.secretRef, cred.passphraseRef].compactMap { $0 }) {

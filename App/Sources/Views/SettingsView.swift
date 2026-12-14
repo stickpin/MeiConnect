@@ -19,7 +19,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .files: return "Connection Files"
         case .terminal: return "Terminal"
         case .remoteDesktop: return "Remote Desktop"
-        case .tools: return "SSH and AWS"
+        case .tools: return "SSH"
         }
     }
 
@@ -41,7 +41,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .files: return "Where your connections are stored, and how they are saved and protected."
         case .terminal: return "The font of SSH sessions."
         case .remoteDesktop: return "Defaults for RDP connections."
-        case .tools: return "The command line tools MeiConnect uses for SSH and AWS SSM."
+        case .tools: return "The program MeiConnect uses for SSH."
         }
     }
 
@@ -53,7 +53,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .files: return "document save auto-save location folder password encryption touch id finder"
         case .terminal: return "font size monaco text ssh"
         case .remoteDesktop: return "rdp clipboard copy paste retina sharp windows"
-        case .tools: return "path ssh aws cli ssm session manager"
+        case .tools: return "path ssh program tool"
         }
     }
 
@@ -352,16 +352,14 @@ private struct RemoteDesktopSettings: View {
 
 private struct ToolSettings: View {
     @AppStorage("sshPath") private var sshPath = ""
-    @AppStorage("awsPath") private var awsPath = ""
 
     var body: some View {
         Section {
             tool("ssh", $sshPath, standard: "/usr/bin/ssh")
-            tool("aws", $awsPath, standard: "aws, found in your PATH")
         } header: {
-            Text("Programs")
+            Text("Program")
         } footer: {
-            Text("Leave a field empty to use the standard program. AWS SSM also needs the Session Manager plugin.")
+            Text("Leave the field empty to use the ssh of macOS. AWS SSM needs no other program.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

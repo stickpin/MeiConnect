@@ -6,9 +6,8 @@ import UniformTypeIdentifiers
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @State private var filter = ""
-    /// Where the item being dragged would go, and in which document.
-    @State private var dropTarget: DropPlace?
-    @State private var dropDocument: String?
+    /// Where the item being dragged would go.
+    @State private var dropTarget: DropSpot?
 
     var body: some View {
         @Bindable var model = model
@@ -39,11 +38,10 @@ struct SidebarView: View {
             .listStyle(.sidebar)
             .background(ListDrag(selectedRow: selectedRow, rowItem: rowItem, place: dropPlace) { ref in
                 model.selectionTag = ref.tag
-            } onTarget: { ref, place in
-                dropTarget = place
-                dropDocument = ref.documentID
-            } onDrop: { ref, place in
-                model.move(ref, to: place)
+            } onTarget: { spot in
+                dropTarget = spot
+            } onDrop: { ref, spot in
+                model.move(ref, to: spot.place, in: spot.documentID)
             })
             .overlay {
                 if model.documents.isEmpty, model.closedDocuments.isEmpty {
@@ -81,7 +79,7 @@ struct SidebarView: View {
                                onDisconnect: { model.sessions.disconnect(itemID: item.id) })
             .tag(ref.tag)
             .listRowBackground(SelectionBackground(isSelected: selected))
-            .overlay { DropMarker(id: item.id, target: dropTarget) })
+            .overlay { DropMarker(id: item.id, target: dropTarget?.documentID == documentID ? dropTarget?.place : nil) })
     }
 
     private func documentHeader(_ open: OpenDocument) -> some View {
@@ -105,7 +103,7 @@ struct SidebarView: View {
             Button("Close Document") { model.close(documentID: open.id) }
         }
         .background {
-            if let place = dropTarget, place == .top || place == .bottom, dropDocument == open.id {
+            if let spot = dropTarget, spot.documentID == open.id, spot.place == .top || spot.place == .bottom {
                 RoundedRectangle(cornerRadius: 5).stroke(Color.accentColor, lineWidth: 2).padding(.horizontal, -6).padding(.vertical, -3)
             }
         }
@@ -142,12 +140,12 @@ struct SidebarView: View {
 
     /// Where a drop on this row of the list goes; `part` is how far down the row it is, from 0 to 1.
     /// The edges of a row mean next to it, the middle of a folder means into it. The header is the
-    /// start of the document, and the space below the rows the end.
-    private func dropPlace(_ dragged: NodeRef, row: Int, part: CGFloat) -> DropPlace? {
+    /// start of the document, and the space below the rows the end of the one that the item is in.
+    private func dropPlace(_ dragged: NodeRef, row: Int, part: CGFloat) -> DropSpot? {
         let rows = rows
         let place: DropPlace
+        let documentID = rows.indices.contains(row) ? rows[row].documentID : dragged.documentID
         if rows.indices.contains(row) {
-            guard rows[row].documentID == dragged.documentID else { return nil }
             if let item = rows[row].item {
                 let isFolder = item.type == .folder
                 let edge = isFolder ? 0.25 : 0.5
@@ -159,7 +157,7 @@ struct SidebarView: View {
         } else {
             place = .bottom
         }
-        return model.canMove(dragged, to: place, in: dragged.documentID) ? place : nil
+        return model.canMove(dragged, to: place, in: documentID) ? DropSpot(documentID: documentID, place: place) : nil
     }
 
     /// A locked file, or one that could not be read.
@@ -192,6 +190,15 @@ struct SidebarView: View {
             }
             Button("Edit…") { model.beginEdit(ref) }
             Button("Duplicate") { model.duplicate(ref) }
+            let others = model.documents.filter { $0.id != ref.documentID }
+            if ref.itemID != nil, !others.isEmpty {
+                Menu("Move to Document") {
+                    ForEach(others) { other in Button(other.document.name) { model.transfer(ref, to: other.id, copy: false) } }
+                }
+                Menu("Copy to Document") {
+                    ForEach(others) { other in Button(other.document.name) { model.transfer(ref, to: other.id, copy: true) } }
+                }
+            }
             Menu("New") { NewItemMenu(ref: ref) }
             Divider()
             Button("Delete", role: .destructive) { model.delete(ref) }
@@ -239,6 +246,11 @@ struct SidebarView: View {
     }
 }
 
+private struct DropSpot: Equatable {
+    var documentID: String
+    var place: DropPlace
+}
+
 /// Shows at a row where the dragged item would go.
 private struct DropMarker: View {
     let id: String
@@ -268,10 +280,10 @@ private struct ListDrag: NSViewRepresentable {
     let selectedRow: Int?
     let rowItem: (Int) -> NodeRef?
     /// The place for a row and how far down the row it is, from 0 to 1.
-    let place: (NodeRef, Int, CGFloat) -> DropPlace?
+    let place: (NodeRef, Int, CGFloat) -> DropSpot?
     let onPress: (NodeRef) -> Void
-    let onTarget: (NodeRef, DropPlace?) -> Void
-    let onDrop: (NodeRef, DropPlace) -> Void
+    let onTarget: (DropSpot?) -> Void
+    let onDrop: (NodeRef, DropSpot) -> Void
 
     static let type = NSPasteboard.PasteboardType(UTType.meiconnectItem.identifier)
 
@@ -281,7 +293,7 @@ private struct ListDrag: NSViewRepresentable {
         private weak var watchedClip: NSView?
         private var monitor: Any?
         private var dragged: NodeRef?
-        private var target: DropPlace?
+        private var target: DropSpot?
 
         override var isFlipped: Bool { true }
 
@@ -428,10 +440,10 @@ private struct ListDrag: NSViewRepresentable {
             table.scrollToVisible(NSRect(x: visible.minX, y: step < 0 ? visible.minY + step : visible.maxY, width: 1, height: abs(step)))
         }
 
-        private func set(_ new: DropPlace?) {
-            guard new != target, let dragged else { return }
+        private func set(_ new: DropSpot?) {
+            guard new != target, dragged != nil else { return }
             target = new
-            owner?.onTarget(dragged, new)
+            owner?.onTarget(new)
         }
 
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { update(sender) }

@@ -260,7 +260,7 @@ struct DashboardView: View {
             Text(folder?.name ?? "Folder").font(.title2.weight(.semibold))
             if let doc {
                 let s = doc.effectiveSettings(for: folderID)
-                Text(summary(s)).foregroundStyle(.secondary)
+                Text(summary(s, doc)).foregroundStyle(.secondary)
             }
             Table(rows, selection: $selected) {
                 TableColumn("Name") { item in
@@ -283,9 +283,9 @@ struct DashboardView: View {
         .padding(20)
     }
 
-    private func summary(_ s: ItemSettings) -> String {
+    private func summary(_ s: ItemSettings, _ doc: MeiDocument?) -> String {
         var parts: [String] = []
-        if let profile = s.aws?.profile { parts.append("AWS profile \(profile)") }
+        if let key = doc?.awsKey(withID: s.aws?.key) { parts.append("AWS access key \(key.name)") }
         if let region = s.aws?.region { parts.append("region \(region)") }
         if let user = s.user { parts.append("user \(user)") }
         return parts.isEmpty ? "Folder" : "Inherits " + parts.joined(separator: ", ")

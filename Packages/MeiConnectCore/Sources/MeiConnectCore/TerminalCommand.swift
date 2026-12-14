@@ -5,24 +5,18 @@ public struct TerminalCommand: Hashable, Sendable {
     public var executable: String
     public var arguments: [String]
     public var environment: [String: String]
-    /// Directories to put in front of the existing `PATH`.
-    public var pathPrefix: [String]
 
-    public init(executable: String, arguments: [String], environment: [String: String] = [:], pathPrefix: [String] = []) {
+    public init(executable: String, arguments: [String], environment: [String: String] = [:]) {
         self.executable = executable
         self.arguments = arguments
         self.environment = environment
-        self.pathPrefix = pathPrefix
     }
 
     /// One shell line, safe to paste into `sh`, with the environment set through `env`.
     public var shellLine: String {
         var parts: [String] = []
-        if !environment.isEmpty || !pathPrefix.isEmpty {
+        if !environment.isEmpty {
             parts.append("env")
-            if !pathPrefix.isEmpty {
-                parts.append("PATH=" + pathPrefix.map(ShellQuote.quote).joined(separator: ":") + ":\"$PATH\"")
-            }
             parts += environment.keys.sorted().map { ShellQuote.quote("\($0)=\(environment[$0]!)") }
         }
         parts.append(ShellQuote.quote(executable))
@@ -32,12 +26,7 @@ public struct TerminalCommand: Hashable, Sendable {
 
     /// The environment for a child process, given the parent's environment.
     public func processEnvironment(base: [String: String]) -> [String: String] {
-        var env = base.merging(environment) { $1 }
-        if !pathPrefix.isEmpty {
-            let current = base["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
-            env["PATH"] = (pathPrefix + [current]).joined(separator: ":")
-        }
-        return env
+        base.merging(environment) { $1 }
     }
 }
 
@@ -54,25 +43,21 @@ public enum ShellQuote {
 
 public struct LaunchOptions: Hashable, Sendable {
     public var sshPath: String
-    public var awsPath: String
+    /// MeiConnect's own executable, which starts AWS SSM sessions when it is run with `--ssm-session`.
+    public var ssmExecutable: String
     /// Folder for OpenSSH ControlMaster sockets; nil disables multiplexing.
     public var controlDirectory: String?
     /// Executable that answers `SSH_ASKPASS` prompts from the Keychain; nil disables it.
     public var askpassExecutable: String?
-    /// Directories added in front of `PATH`, so `aws` and `session-manager-plugin` are found
-    /// when the app was started from Finder.
-    public var extraPath: [String]
 
     public init(sshPath: String = "/usr/bin/ssh",
-                awsPath: String = "aws",
+                ssmExecutable: String = "MeiConnect",
                 controlDirectory: String? = nil,
-                askpassExecutable: String? = nil,
-                extraPath: [String] = ["/opt/homebrew/bin", "/usr/local/bin"]) {
+                askpassExecutable: String? = nil) {
         self.sshPath = sshPath
-        self.awsPath = awsPath
+        self.ssmExecutable = ssmExecutable
         self.controlDirectory = controlDirectory
         self.askpassExecutable = askpassExecutable
-        self.extraPath = extraPath
     }
 }
 
@@ -82,6 +67,8 @@ public enum CommandError: Error, Equatable, CustomStringConvertible {
     case missingHost
     case missingJumpHost
     case missingSSMTarget
+    case missingAWSKey
+    case missingAWSRegion
     case noForwards
     case ssmForwardMustBeLocal(Int)
     case incompleteForward(Int)
@@ -93,6 +80,8 @@ public enum CommandError: Error, Equatable, CustomStringConvertible {
         case .missingJumpHost: return "The connection uses an SSH jump host but none is set."
         case .missingHost: return "The connection has no host."
         case .missingSSMTarget: return "The connection uses AWS SSM but has no target instance."
+        case .missingAWSKey: return "The connection uses AWS SSM but has no AWS access key. Add one under Credentials, then choose it under AWS in the connection or its folder."
+        case .missingAWSRegion: return "The connection uses AWS SSM but has no region. Set it under AWS in the connection, its folder or the access key."
         case .noForwards: return "The tunnel has no ports to forward."
         case .ssmForwardMustBeLocal(let port): return "Port \(port): AWS SSM port forwarding only supports Local forwards."
         case .incompleteForward(let port): return "Port \(port) needs a port 1-65535 and a host:port destination."
@@ -117,7 +106,8 @@ public enum TerminalCommandBuilder {
         let transport = settings.transport ?? .direct
 
         if !isTunnel, transport.kind == .ssm, (transport.ssmMode ?? .ssh) == .shell {
-            return try ssmShell(item: item, settings: settings, transport: transport, options: options)
+            guard let target = nonEmpty(transport.target) ?? nonEmpty(item.host) else { throw CommandError.missingSSMTarget }
+            return try SSMSession(target: target).command(document: document, aws: settings.aws, options: options)
         }
 
         // Never load keys into the user's ssh-agent: piled-up agent keys make servers
@@ -140,7 +130,11 @@ public enum TerminalCommandBuilder {
             guard let target = nonEmpty(transport.target) ?? nonEmpty(item.host) else { throw CommandError.missingSSMTarget }
             destinationHost = target
             if let port = settings.port, port != 22 { args += ["-p", String(port)] }
-            args += ["-o", "ProxyCommand=" + ssmProxyCommand(aws: settings.aws, options: options)]
+            // OpenSSH fills in %h and %p.
+            let session = SSMSession(target: "%h", documentName: "AWS-StartSSHSession", parameters: ["portNumber": "%p"])
+            let proxy = try session.command(document: document, aws: settings.aws, options: options)
+            args += ["-o", "ProxyCommand=" + ([proxy.executable] + proxy.arguments).map(ShellQuote.quote).joined(separator: " ")]
+            env.merge(proxy.environment) { $1 }
         }
 
         let forwards = item.effectiveForwards
@@ -171,26 +165,7 @@ public enum TerminalCommandBuilder {
         }
         let user = nonEmpty(settings.user) ?? nonEmpty(credential?.username)
         args.append(user.map { "\($0)@\(destinationHost)" } ?? destinationHost)
-        return TerminalCommand(executable: options.sshPath, arguments: args, environment: env,
-                               pathPrefix: transport.kind == .ssm ? options.extraPath : [])
-    }
-
-    /// The `ProxyCommand` that carries SSH over SSM. OpenSSH fills in `%h` and `%p`.
-    public static func ssmProxyCommand(aws: AWSSettings?, options: LaunchOptions) -> String {
-        var parts = [ShellQuote.quote(options.awsPath), "ssm", "start-session",
-                     "--target", "%h", "--document-name", "AWS-StartSSHSession",
-                     "--parameters", "portNumber=%p"]
-        if let profile = nonEmpty(aws?.profile) { parts += ["--profile", ShellQuote.quote(profile)] }
-        if let region = nonEmpty(aws?.region) { parts += ["--region", ShellQuote.quote(region)] }
-        return parts.joined(separator: " ")
-    }
-
-    private static func ssmShell(item: Item, settings: Settings, transport: Transport, options: LaunchOptions) throws -> TerminalCommand {
-        guard let target = nonEmpty(transport.target) ?? nonEmpty(item.host) else { throw CommandError.missingSSMTarget }
-        var args = ["ssm", "start-session", "--target", target]
-        if let profile = nonEmpty(settings.aws?.profile) { args += ["--profile", profile] }
-        if let region = nonEmpty(settings.aws?.region) { args += ["--region", region] }
-        return TerminalCommand(executable: options.awsPath, arguments: args, pathPrefix: options.extraPath)
+        return TerminalCommand(executable: options.sshPath, arguments: args, environment: env)
     }
 
     private static func nonEmpty(_ value: String?) -> String? {
@@ -221,26 +196,9 @@ public enum TunnelCommandBuilder {
             var host = String(destination[..<colon])
             if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
             let port = String(destination[destination.index(after: colon)...])
-            return ssmPortForward(target: target, host: host, port: port, localPort: forward.sourcePort,
-                                  aws: settings.aws, options: options)
+            return try SSMSession.portForward(target: target, host: host, port: port, localPort: forward.sourcePort)
+                .command(document: document, aws: settings.aws, options: options)
         }
-    }
-
-    /// One AWS SSM session that listens on `localPort` on this Mac and reaches `host:port`
-    /// from the target instance; a local host name means the instance itself.
-    static func ssmPortForward(target: String, host: String, port: String, localPort: Int,
-                               aws: AWSSettings?, options: LaunchOptions) -> TerminalCommand {
-        var args = ["ssm", "start-session", "--target", target]
-        if ["localhost", "127.0.0.1", "::1"].contains(host.lowercased()) {
-            args += ["--document-name", "AWS-StartPortForwardingSession",
-                     "--parameters", "portNumber=\(port),localPortNumber=\(localPort)"]
-        } else {
-            args += ["--document-name", "AWS-StartPortForwardingSessionToRemoteHost",
-                     "--parameters", "host=\(host),portNumber=\(port),localPortNumber=\(localPort)"]
-        }
-        if let profile = nonEmpty(aws?.profile) { args += ["--profile", profile] }
-        if let region = nonEmpty(aws?.region) { args += ["--region", region] }
-        return TerminalCommand(executable: options.awsPath, arguments: args, pathPrefix: options.extraPath)
     }
 
     private static func nonEmpty(_ value: String?) -> String? {

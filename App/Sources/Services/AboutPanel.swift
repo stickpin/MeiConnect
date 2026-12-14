@@ -9,7 +9,7 @@ enum AboutPanel {
         let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                                                    .paragraphStyle: center, .foregroundColor: NSColor.labelColor]
         let text = NSMutableAttributedString(
-            string: "SSH, RDP, tunnels and AWS Session Manager in one place.\n\nThank you to FreeRDP, OpenSSL and SwiftTerm, which MeiConnect is built on.\n\n",
+            string: "SSH, RDP, tunnels and AWS Session Manager in one place.\n\nThank you to FreeRDP, OpenSSL and SwiftTerm, which MeiConnect is built on, and to Amazon for its Session Manager plugin.\n\n",
             attributes: base)
         func link(_ title: String, _ url: URL?) {
             var attributes = base

@@ -5,7 +5,7 @@ final class DocumentTests: XCTestCase {
     func makeDocument() -> (MeiDocument, folderID: String, childID: String) {
         let child = Item(type: .ssh, name: "web", host: "web.local", settings: Settings(user: "deploy"))
         let folder = Item(type: .folder, name: "AWS", settings: Settings(
-            aws: AWSSettings(profile: "prod", region: "eu-west-1"), user: "ec2-user", port: 2222), children: [child])
+            aws: AWSSettings(key: "prod", region: "eu-west-1"), user: "ec2-user", port: 2222), children: [child])
         let doc = MeiDocument(name: "Test", settings: Settings(aws: AWSSettings(region: "us-east-1")), items: [folder])
         return (doc, folder.id, child.id)
     }
@@ -15,7 +15,7 @@ final class DocumentTests: XCTestCase {
         let s = doc.effectiveSettings(for: childID)
         XCTAssertEqual(s.user, "deploy")            // own value wins
         XCTAssertEqual(s.port, 2222)                // from folder
-        XCTAssertEqual(s.aws?.profile, "prod")      // from folder
+        XCTAssertEqual(s.aws?.key, "prod")      // from folder
         XCTAssertEqual(s.aws?.region, "eu-west-1")  // folder overrides document
     }
 
@@ -124,7 +124,7 @@ final class DocumentTests: XCTestCase {
 
     func testEmptyAWSFieldsLeaveNoTrace() {
         var settings = Settings()
-        settings.awsProfile = nil
+        settings.awsKey = nil
         XCTAssertNil(settings.aws)
         settings.awsRegion = "eu-west-1"
         XCTAssertEqual(settings.aws, AWSSettings(region: "eu-west-1"))

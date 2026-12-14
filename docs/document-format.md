@@ -1,13 +1,14 @@
 # The `.meiconnect` document format
 
-A document is UTF-8 JSON. Passwords are never stored in it; they stay in the macOS Keychain.
+A document is UTF-8 JSON. It holds no passwords unless it is [encrypted](#encrypted-documents);
+they are in the macOS Keychain.
 
 ```json
 {
   "format": "meiconnect/1",
   "id": "…",
   "name": "Production",
-  "settings": { "aws": { "profile": "prod-sso", "region": "eu-west-1" } },
+  "settings": { "aws": { "key": "…", "region": "eu-west-1" } },
   "items": [
     {
       "id": "…", "type": "folder", "name": "AWS eu-west-1",
@@ -20,6 +21,9 @@ A document is UTF-8 JSON. Passwords are never stored in it; they stay in the mac
   ],
   "credentials": [
     { "id": "…", "name": "Deploy key", "kind": "ssh-key", "keyPath": "~/.ssh/deploy", "secretRef": "cred-…" }
+  ],
+  "awsKeys": [
+    { "id": "…", "name": "Production", "accessKeyID": "AKIA…", "secretRef": "aws-…", "region": "eu-west-1" }
   ]
 }
 ```
@@ -29,8 +33,12 @@ A document is UTF-8 JSON. Passwords are never stored in it; they stay in the mac
   (an id from `credentials`), `login` (a credential of its own, with the same fields and an empty
   `name`, used instead of `credential`), `transport` (`kind`: `direct`, `ssh-jump`, `ssm`).
   A field that is missing is inherited from the nearest folder above, then the document.
+  `aws` has a `key` (an id from `awsKeys`) and a `region`, used instead of the key's own.
   `credential` and `login` count as one field: either replaces whichever is inherited.
-- `secretRef` names a generic password in the login Keychain (service `app.meiconnect.secrets`).
+- `secretRef` and `passphraseRef` name a generic password in the login Keychain (service
+  `app.meiconnect.secrets`), or an entry in `secrets`.
+- `secrets` (only in encrypted documents): passwords by those names. `keepsSecrets` is true when new
+  passwords go there too.
 - `rdp` (on RDP connections): `clipboard` (true or false; missing follows the app's setting) and
   `folders`, a list of paths on this Mac that the server sees as drives.
 
@@ -46,6 +54,9 @@ With a password, the file holds a readable header and the document above, encryp
   "data": "base64 of nonce, ciphertext and tag"
 }
 ```
+
+The format is `meiconnect-encrypted/2` when the document holds `secrets` or `awsKeys`, so that older
+versions refuse it instead of losing them when they save.
 
 The key is derived from the password (in Unicode NFC). The additional authenticated data is
 `format|kdf name|iterations|salt in base64|cipher`. Each password gets a new salt.

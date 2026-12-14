@@ -2,6 +2,7 @@
 # Builds the Release app for both Apple silicon and Intel, and the two files for the update server.
 #
 # Needs:   scripts/build-freerdp.sh run with FREERDP_ARCHS="arm64 x86_64", and xcodegen
+#          scripts/build-session-manager-plugin.sh run
 # Result:  build/Build/Products/Release/MeiConnect.app
 #          build/release/<version>/MeiConnect-<version>.zip and latest.json
 # The version comes from project.yml, the notes from its section in CHANGELOG.md.

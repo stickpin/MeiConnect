@@ -58,6 +58,7 @@ final class SessionStore {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             self?.tunnelRuns.values.forEach { $0.stop() }
             self?.rdpSessions.values.forEach { $0.stop() }
+            SecretServer.shared.stop()
         }
     }
 
@@ -72,7 +73,7 @@ final class SessionStore {
         let defaults = UserDefaults.standard
         return LaunchOptions(
             sshPath: defaults.string(forKey: "sshPath").flatMap { $0.isEmpty ? nil : $0 } ?? "/usr/bin/ssh",
-            awsPath: defaults.string(forKey: "awsPath").flatMap { $0.isEmpty ? nil : $0 } ?? "aws",
+            ssmExecutable: Bundle.main.executablePath ?? "MeiConnect",
             controlDirectory: Self.workDirectory.path,
             askpassExecutable: Bundle.main.executablePath
         )
@@ -85,7 +86,8 @@ final class SessionStore {
     func connect(item: Item, in document: MeiDocument) throws {
         switch item.type {
         case .ssh:
-            openTerminal(try TerminalCommandBuilder.build(item: item, in: document, options: launchOptions), item: item)
+            let command = try TerminalCommandBuilder.build(item: item, in: document, options: launchOptions)
+            openTerminal(SecretServer.shared.prepare(command, in: document), item: item)
         case .rdp:
             try openRDP(item: item, in: document)
         case .sftp:
@@ -151,6 +153,7 @@ final class SessionStore {
 
     private func openTunnel(item: Item, in document: MeiDocument) throws {
         let commands = try TunnelCommandBuilder.build(item: item, in: document, options: launchOptions)
+            .map { SecretServer.shared.prepare($0, in: document) }
         // Reopening an item whose tunnels are up just shows them; a stopped one restarts
         // with the item's current ports, so edits take effect.
         if let existing = tabs.first(where: { $0.kind == .tunnel && $0.itemID == item.id }) {
@@ -184,8 +187,10 @@ final class SessionStore {
 
     private func openRDP(item: Item, in document: MeiDocument) throws {
         let options = launchOptions
-        let session = try RDPSession(itemName: item.name, workDirectory: Self.workDirectory) { port in
-            try RDPPlan.build(item: item, in: document, localPort: port, options: options)
+        let session = try RDPSession(itemName: item.name, workDirectory: Self.workDirectory, readSecret: document.readSecret) { port in
+            var plan = try RDPPlan.build(item: item, in: document, localPort: port, options: options)
+            plan.helper = plan.helper.map { SecretServer.shared.prepare($0, in: document) }
+            return plan
         }
         let id: UUID
         // Like a tunnel: an open desktop is shown again, an ended one reconnects with the item's
@@ -257,7 +262,7 @@ final class SessionStore {
         var env = command.processEnvironment(base: ProcessInfo.processInfo.environment)
         env["TERM"] = "xterm-256color"
         let envList = env.map { "\($0.key)=\($0.value)" }
-        // `/usr/bin/env` finds `aws` through PATH when the executable is not a full path.
+        // `/usr/bin/env` finds `ssh` through PATH when Settings has only its name.
         view.startProcess(executable: "/usr/bin/env", args: [command.executable] + command.arguments,
                           environment: envList, execName: nil)
     }

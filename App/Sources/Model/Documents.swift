@@ -209,15 +209,33 @@ extension AppModel {
     /// Applies a change to a document, and saves it straight away when Auto-save is on.
     /// Passwords that the change takes out of the document leave the Keychain once it is saved.
     /// - Parameter removedSecrets: further Keychain items that are no longer needed.
-    func mutate(_ documentID: String, removedSecrets: [String] = [], _ change: (inout MeiDocument) -> Void) {
-        guard let index = documents.firstIndex(where: { $0.id == documentID }) else { return }
+    /// - Returns: false when it had to be saved and could not be.
+    @discardableResult
+    func mutate(_ documentID: String, removedSecrets: [String] = [], saves: Bool = true, _ change: (inout MeiDocument) -> Void) -> Bool {
+        guard let index = documents.firstIndex(where: { $0.id == documentID }) else { return false }
         let before = Set(documents[index].document.secretRefs)
         change(&documents[index].document)
+        documents[index].document.dropUnusedSecrets()
         documents[index].removedSecrets += before.subtracting(documents[index].document.secretRefs) + removedSecrets
         if !documents[index].isEdited {
             deleteRemovedSecrets(at: index)
-        } else if autoSave {
-            save(documentID)
+        } else if autoSave, saves {
+            return save(documentID)
+        }
+        return true
+    }
+
+    /// Applies a change that comes with new passwords. They go into the document or the Keychain,
+    /// whichever it uses.
+    /// - Parameter secrets: passwords by the names that the changed document has for them.
+    @discardableResult
+    func mutate(_ documentID: String, storing secrets: [String: String], removedSecrets: [String] = [],
+                _ change: (inout MeiDocument) -> Void) throws -> Bool {
+        let inFile = document(id: documentID)?.document.keepsSecrets == true
+        if !inFile { try secrets.forEach { try Keychain.save($1, account: $0) } }
+        return mutate(documentID, removedSecrets: removedSecrets) { doc in
+            change(&doc)
+            if inFile { doc.secrets.merge(secrets) { $1 } }
         }
     }
 
@@ -236,8 +254,14 @@ extension AppModel {
             }
         }
         do {
-            var data = try open.document.encoded()
-            if let key = open.key { data = try EncryptedFile.seal(data, with: key) }
+            let data: Data
+            if let key = open.key {
+                data = try EncryptedFile.seal(open.document, with: key)
+            } else if open.document.secrets.isEmpty, !open.document.keepsSecrets {
+                data = try open.document.encoded()
+            } else {
+                throw DocumentMessage("It holds passwords, so it needs a password itself.")
+            }
             try data.write(to: open.url, options: .atomic)
             documents[index].fileHash = Self.hash(data)
             documents[index].saved = open.document
@@ -249,9 +273,10 @@ extension AppModel {
         }
     }
 
-    /// Deletes the Keychain items of removed passwords, except those in use again since.
+    /// Deletes the Keychain items of removed passwords, except those in use again since or in another open document.
     private func deleteRemovedSecrets(at index: Int) {
-        let used = Set(documents[index].document.secretRefs)
+        guard !documents[index].removedSecrets.isEmpty else { return }
+        let used = Set(documents.flatMap(\.document.secretRefs))
         documents[index].removedSecrets.filter { !used.contains($0) }.forEach(Keychain.delete(account:))
         documents[index].removedSecrets = []
     }
@@ -347,10 +372,64 @@ extension AppModel {
         if typed != key { throw EncryptedFileError.wrongPassword }
     }
 
+    /// Moves every password of a document from the Keychain into its file, or back.
+    /// The file is written straight away, also when Auto-save is off.
+    @MainActor
+    func setKeepsSecrets(_ on: Bool, documentID: String) async throws {
+        guard let open = document(id: documentID), open.document.keepsSecrets != on else { return }
+        let refs = Set(open.document.secretRefs)
+        if on {
+            guard open.key != nil else { throw DocumentMessage("The file needs a password first.") }
+            // macOS may ask for permission here, so not on the main thread.
+            let found = try await Task.detached { () -> [String: String] in
+                var found: [String: String] = [:]
+                for ref in refs {
+                    do {
+                        found[ref] = try Keychain.read(account: ref)
+                    } catch Keychain.KeychainError.status(errSecItemNotFound) {
+                        continue // Never typed on this Mac.
+                    }
+                }
+                return found
+            }.value
+            try replaceAndSave(documentID) { doc in
+                doc.secrets.merge(found) { mine, _ in mine }
+                doc.keepsSecrets = true
+            }
+            // Only once the file can be read back with all of them.
+            guard let now = document(id: documentID), let key = now.key,
+                  let written = try? MeiDocument.decode(EncryptedFile.open(Data(contentsOf: now.url), with: key)),
+                  found.keys.allSatisfy({ written.secrets[$0] != nil }) else { return }
+            let others = Set(documents.filter { $0.id != documentID }.flatMap(\.document.secretRefs))
+            found.keys.filter { !others.contains($0) }.forEach(Keychain.delete(account:))
+        } else {
+            try open.document.secrets.forEach { try Keychain.save($1, account: $0) }
+            try replaceAndSave(documentID) { doc in
+                doc.secrets = [:]
+                doc.keepsSecrets = false
+            }
+        }
+    }
+
+    /// Changes and saves a document, or leaves it as it was.
+    private func replaceAndSave(_ documentID: String, _ change: (inout MeiDocument) -> Void) throws {
+        guard let index = documents.firstIndex(where: { $0.id == documentID }) else { return }
+        let old = documents[index].document
+        change(&documents[index].document)
+        guard save(documentID) else {
+            if let index = documents.firstIndex(where: { $0.id == documentID }) { documents[index].document = old }
+            let reason = alertMessage ?? "The file was not saved."
+            alertMessage = nil
+            throw DocumentMessage(reason)
+        }
+    }
+
     /// Encrypts the file with a new password, or stores it readable again when `password` is nil.
+    /// Passwords inside the file then go to the Keychain first.
     /// The file is written straight away, also when Auto-save is off.
     @MainActor
     func setPassword(_ password: String?, documentID: String, useTouchID: Bool) async throws {
+        if password == nil { try await setKeepsSecrets(false, documentID: documentID) }
         var key: DocumentKey?
         if let password { key = try await Task.detached { try DocumentKey(newPassword: password) }.value }
         guard let index = documents.firstIndex(where: { $0.id == documentID }) else { return }

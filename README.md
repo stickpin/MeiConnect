@@ -21,11 +21,9 @@ AWS Session Manager connections in one tree, with every session in a tab.
 ## Requirements
 
 - macOS 14 (Sonoma) or later, on Apple silicon or Intel
-- For connections over AWS Session Manager (SSM): the AWS CLI v2 and the
-  [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/install-plugin-macos-overview.html),
-  for example with `brew install awscli` and `brew install --cask session-manager-plugin`
 
-SSH uses the `ssh` that comes with macOS. Remote Desktop needs nothing else.
+Nothing else has to be installed. SSH uses the `ssh` that comes with macOS. For AWS Session Manager
+(SSM), Amazon's plugin is inside the app, and the AWS CLI is not needed.
 
 ## Install and update
 
@@ -57,6 +55,10 @@ they open again at the next start.
   else changed the file in the meantime, it asks before it overwrites it.
 - **Encryption:** File > Password Protection… encrypts the whole file with AES-256. Nobody can
   recover a forgotten password.
+- **Keep passwords in this file:** a switch in the same window. Your passwords and AWS keys then move from
+  the Keychain into the encrypted file, so the file works on another Mac without typing them again.
+  Whoever has the file and its password has all of them. Turning the switch off, or removing the
+  file's password, moves them back to the Keychain. Earlier versions of MeiConnect can't open such a file.
 - **Touch ID:** can unlock an encrypted file on the Mac where you turned it on. The password always works too.
 - **Lock Document** closes an encrypted document until it is unlocked again.
 
@@ -82,7 +84,7 @@ an open one.
 
 ## Folders and inherited settings
 
-Folders can hold connections and other folders. Login, port, transport, AWS profile and
+Folders can hold connections and other folders. Login, port, transport, AWS access key and
 AWS region can be set on the document, on a folder or on a connection. Whatever a connection leaves
 empty comes from the nearest folder above it that sets it, and then from the document.
 
@@ -91,7 +93,11 @@ and the exact command that an SSH connection or a tunnel runs.
 
 Drag an item to move it. A line shows that it goes between two rows, a frame around a folder that it
 goes into that folder. Dropped on the document's name it becomes the first item, and below the list
-the last one, outside of all folders. Items can't be dragged to another document or while searching.
+the last one, outside of all folders. Items can't be dragged while searching.
+
+To bring an item to another open document, drag it there, or right-click it and choose **Move to
+Document** or **Copy to Document**. The credentials, AWS access keys and passwords it uses come along,
+and whatever it inherited before is written into it, so that it connects as it did.
 
 ## Credentials
 
@@ -107,8 +113,14 @@ A credential is a user name with a password, an SSH private key with or without 
 both. **Move Into Connections…** in the credentials window moves every credential that only one
 connection uses into that connection, with its password.
 
-Passwords and passphrases are stored in the macOS Keychain, never in the document, also when it is
-encrypted. A document opened on another Mac therefore needs its passwords entered again.
+An **AWS access key** is a credential too: an Access Key ID, a Secret Access Key and a region. Connections
+over AWS SSM need one. Choose it under AWS in the connection, or in a folder for everything inside.
+MeiConnect does not use the profiles in `~/.aws`, AWS SSO or roles. The key's user needs the permissions
+`ssm:StartSession` and `ssm:TerminateSession`; a key that may do nothing else is the safest.
+
+Passwords, passphrases and AWS secrets are stored in the macOS Keychain. Only an encrypted document can
+hold them itself, see [Connection files](#connection-files). Otherwise they have to be entered again on
+another Mac.
 
 `ssh` gets passwords from MeiConnect when it asks for them, so they are never written to a file or
 shown in a command.
@@ -222,7 +234,7 @@ While a Remote Desktop session has the keyboard, the keys listed under
 | Connection Files | Auto-save; the open files with their location and password |
 | Terminal | Font and size, with a preview |
 | Remote Desktop | Clipboard and Retina resolution |
-| SSH and AWS | Which `ssh` and `aws` programs to use |
+| SSH | Which `ssh` program to use |
 
 ## Not done yet
 
@@ -241,7 +253,9 @@ Needs Xcode and [Homebrew](https://brew.sh).
 
 ```sh
 brew install xcodegen cmake ninja pkgconf
+brew install --cask session-manager-plugin
 scripts/build-freerdp.sh    # once; builds FreeRDP and OpenSSL, takes a few minutes
+scripts/build-session-manager-plugin.sh    # once; Amazon's plugin for Apple silicon and Intel
 xcodegen generate
 open MeiConnect.xcodeproj
 ```
@@ -265,7 +279,7 @@ How to make a release is described in [docs/releasing.md](docs/releasing.md).
 | --- | --- |
 | `App/Sources` | The app: windows, editors, sessions, RDP, Keychain, updates |
 | `Packages/MeiConnectCore` | Documents, inheritance, commands, encryption and update checks, without a user interface |
-| `scripts` | Building FreeRDP and making a release |
+| `scripts` | Building FreeRDP, preparing the Session Manager plugin and making a release |
 | `docs` | Document format, releasing and roadmap |
 | `project.yml` | The Xcode project, for XcodeGen |
 
@@ -274,8 +288,9 @@ How to make a release is described in [docs/releasing.md](docs/releasing.md).
 Copyright © 2026 Jacob Berelman.
 
 MeiConnect contains [FreeRDP](https://www.freerdp.com) (Apache License 2.0),
-[OpenSSL](https://www.openssl.org) (Apache License 2.0) and
-[SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) (MIT License). Their license texts are inside
+[OpenSSL](https://www.openssl.org) (Apache License 2.0),
+[SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) (MIT License) and Amazon's
+[Session Manager plugin](https://github.com/aws/session-manager-plugin) (Apache License 2.0). Their license texts are inside
 the app and open from its About window.
 
 MeiConnect is not connected to Royal Apps, Microsoft or Amazon.
