@@ -1,70 +1,249 @@
 # MeiConnect
 
-A macOS connection manager in the spirit of RoyalTSX: a navigation tree of documents,
-folders and connections, with sessions in tabs, and first-class AWS Systems Manager support.
+A connection manager for macOS in the spirit of Royal TSX: SSH, Remote Desktop, tunnels and
+AWS Session Manager connections in one tree, with every session in a tab.
 
-**Status:** milestone 1 (app shell, documents, SSH). See [docs/roadmap.md](docs/roadmap.md).
-
-## What works today
-
-- Documents (`.meiconnect`, JSON) with nested folders. Folders pass AWS profile and region,
-  user, port, credential and transport down to the connections inside them.
-- Documents live wherever you want (File > Save As), save automatically or only with ⌘S, and can
-  be encrypted with a password (AES-256) and unlocked with Touch ID. See
-  [docs/document-format.md](docs/document-format.md).
-- Navigation panel with three modes: **Show**, **Auto-hide** (slides in when the pointer
-  rests on the left edge of the window, after a delay chosen in Settings) and **Hide** (⌃⌘S toggles it).
-- Light and dark appearance (follows macOS, or forced in Settings).
-- SSH connections, direct, through a jump host, or over AWS SSM (`AWS-StartSSHSession`
-  as the SSH `ProxyCommand`), plus plain Session Manager shells.
-- SSH sessions open in terminal tabs (SwiftTerm), with the font of your choice.
-- Credentials (password or SSH key). Secrets go to the macOS Keychain; OpenSSH asks
-  MeiConnect for them through `SSH_ASKPASS`, so no key or password file is written to disk.
-- Properties inspector showing effective settings and the exact command that will run.
-
-- **RDP** in a tab (FreeRDP), direct, through an SSH jump host, or over AWS SSM. The desktop
-  follows the tab's size, and copied text goes both ways. ⌘C, ⌘V and the like act as Ctrl on
-  the server; ⌘ alone is the Windows key. Servers' certificates are trusted once, then remembered. Each
-  connection can share folders on this Mac, which the server sees as drives.
-
-SFTP connections can be created and saved now; their sessions arrive in a later milestone.
+- [Requirements](#requirements)
+- [Install and update](#install-and-update)
+- [Connection files](#connection-files)
+- [Folders and inherited settings](#folders-and-inherited-settings)
+- [Credentials](#credentials)
+- [SSH](#ssh)
+- [Tunnels](#tunnels)
+- [Remote Desktop](#remote-desktop)
+- [Navigation panel and full screen](#navigation-panel-and-full-screen)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Settings](#settings)
+- [Not done yet](#not-done-yet)
+- [Building from source](#building-from-source)
+- [Licenses](#licenses)
 
 ## Requirements
 
-- macOS 14 (Sonoma) or later
-- For SSM: AWS CLI v2 and the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/install-plugin-macos-overview.html)
-  on your `PATH` (`brew install awscli session-manager-plugin`)
+- macOS 14 (Sonoma) or later, on Apple silicon or Intel
+- For connections over AWS Session Manager (SSM): the AWS CLI v2 and the
+  [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/install-plugin-macos-overview.html),
+  for example with `brew install awscli` and `brew install --cask session-manager-plugin`
 
-## Getting a build
+SSH uses the `ssh` that comes with macOS. Remote Desktop needs nothing else.
 
-Every push builds on GitHub Actions. Open the latest run of the **Build** workflow, download
-the `MeiConnect-…` artifact and unzip it. The app is ad-hoc signed, not notarized, so the
-first time run:
+## Install and update
+
+Unzip `MeiConnect-<version>.zip` and move `MeiConnect.app` to the Applications folder.
+
+The app is not notarized by Apple. If macOS refuses to open a copy that you downloaded with a
+browser, remove the download mark once:
 
 ```sh
-xattr -dr com.apple.quarantine MeiConnect.app
+xattr -dr com.apple.quarantine /Applications/MeiConnect.app
 ```
 
-## Building locally
+**Updates:** MeiConnect looks for a new version once a day, and any time with
+MeiConnect > Check for Updates…. It shows what is new and asks before it installs anything. An
+update is only accepted with a valid signature. The daily check can be turned off in
+Settings > General.
+
+After an update, macOS may ask again whether MeiConnect may use its passwords in the Keychain.
+That happens because the app has no Apple developer signature.
+
+## Connection files
+
+Connections live in documents with the extension `.meiconnect`. Several can be open at once, and
+they open again at the next start.
+
+- **Location:** File > Save As… moves on to a new file wherever you want. The old file stays where it was.
+- **Saving:** every change is saved at once, or only with ⌘S when File > Auto-save is off. Then
+  MeiConnect asks about unsaved changes before a document closes or the app quits. If something
+  else changed the file in the meantime, it asks before it overwrites it.
+- **Encryption:** File > Password Protection… encrypts the whole file with AES-256. Nobody can
+  recover a forgotten password.
+- **Touch ID:** can unlock an encrypted file on the Mac where you turned it on. The password always works too.
+- **Lock Document** closes an encrypted document until it is unlocked again.
+
+The format is described in [docs/document-format.md](docs/document-format.md).
+
+## Folders and inherited settings
+
+Folders can hold connections and other folders. User, port, credential, transport, AWS profile and
+AWS region can be set on the document, on a folder or on a connection. Whatever a connection leaves
+empty comes from the nearest folder above it that sets it, and then from the document.
+
+The Properties panel (⌥⌘P) shows the settings that apply in the end, which of them are inherited,
+and the exact command that an SSH connection or a tunnel runs.
+
+## Credentials
+
+A credential is a user name with a password, an SSH private key with or without a passphrase, or
+both. Open the list with the gear below the connections > Credentials….
+
+Passwords and passphrases are stored in the macOS Keychain, never in the document, also when it is
+encrypted. A document opened on another Mac therefore needs its passwords entered again.
+
+`ssh` gets passwords from MeiConnect when it asks for them, so they are never written to a file or
+shown in a command.
+
+## SSH
+
+Sessions open in terminal tabs. A connection is made through one of these transports:
+
+| Transport | How it connects |
+| --- | --- |
+| Direct | To the host |
+| SSH jump host | Through another SSH server (`ssh -J`) |
+| AWS SSM, SSH over SSM | SSH through Session Manager, without an open SSH port on the instance |
+| AWS SSM, Session Manager shell | A shell from Session Manager, without SSH |
+
+With a key and a password in the credential, `ssh` tries the key first and then the password, so
+servers that require both work too. Your `~/.ssh/config` applies as usual.
+
+The terminal's font and size are in Settings > Terminal. The cursor does not blink.
+
+## Tunnels
+
+Ports can be forwarded in two ways:
+
+- **On an SSH connection:** the ports open and close with the terminal session.
+- **As a Tunnel:** an item without a terminal. Its tab shows whether the tunnel is up, its ports
+  and the messages of the connection.
+
+A tunnel can have any number of ports:
+
+| Location | What it does |
+| --- | --- |
+| Local | A port on this Mac reaches a destination that the server can reach |
+| Remote | A port on the server reaches a destination that this Mac can reach |
+| SOCKS | A SOCKS proxy on this Mac |
+
+**Add from Clipboard** reads one port per line. Text after ` #` becomes the description:
+
+```
+45001:10.0.0.5:3389 # web-1 RDP
+-L 45002:10.0.0.6:3389
+-R 9000:localhost:8080
+-D 1080
+LocalForward 45003 10.0.0.7:5432
+```
+
+It also accepts a whole `ssh -L … -L …` command.
+
+Tunnels run over one SSH connection or over AWS SSM port forwarding. With SSM port forwarding, each
+port has its own session, no SSH is needed on the instance, and only Local ports are possible.
+
+## Remote Desktop
+
+RDP sessions open in tabs: directly, through an SSH jump host, or over AWS SSM.
+
+- **Size:** the desktop follows the size of the tab. Settings > Remote Desktop can use the full
+  resolution of Retina displays.
+- **Certificates:** MeiConnect shows a server's certificate when macOS cannot confirm it. Once
+  trusted, it is remembered, and you are warned when it changes.
+- **Clipboard:** copied text goes both ways. It can be turned off in general or per connection.
+- **Shared folders:** folders on this Mac appear as drives under This PC on the server. The server
+  can read, change and delete what is in them. Choose them in the connection's editor, under
+  "Share with the server".
+- **Keyboard:** ⌘A, ⌘C, ⌘F, ⌘S, ⌘V, ⌘X and ⌘Z act as Ctrl on the server. ⌘ alone is the Windows key. Other
+  shortcuts with ⌘ belong to MeiConnect, or go to the server as Windows key shortcuts when
+  MeiConnect does not use them.
+- **Ctrl+Alt+Delete** is in the Connection menu.
+
+## Navigation panel and full screen
+
+View > Navigation Panel has three modes:
+
+- **Show:** the panel stays beside the sessions.
+- **Auto-hide:** it slides in over the session when the pointer rests on the left edge of the
+  window, also in full screen. Settings > Appearance sets the delay: 0.2, 0.5, 1 or 1.5 seconds.
+- **Hide:** it stays away until you bring it back.
+
+The toolbar can be hidden with ⌥⌘T. Connections that are open have a filled icon and an eject
+button that disconnects them.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| ⌘↩ | Connect the selected item |
+| ⌘I | Edit the selected item |
+| ⌘T | New SSH connection |
+| ⇧⌘N | New folder |
+| ⌘W | Close the tab |
+| ⌘N | New document |
+| ⌘O | Open a document |
+| ⌘S | Save |
+| ⌥⇧⌘S | Save As |
+| ⇧⌘W | Close the document |
+| ⌃⌘S | Hide or bring back the navigation panel |
+| ⌥⌘T | Show or hide the toolbar |
+| ⌥⌘P | Show or hide Properties |
+| ⌘, | Settings |
+| ⌘Q | Quit |
+
+While a Remote Desktop session has the keyboard, the keys listed under
+[Remote Desktop](#remote-desktop) go to the server instead.
+
+## Settings
+
+| Page | What is there |
+| --- | --- |
+| General | Updates, and the questions before closing a tab or quitting |
+| Appearance | Light, dark or like macOS; the navigation panel and its delay |
+| Connection Files | Auto-save; the open files with their location and password |
+| Terminal | Font and size, with a preview |
+| Remote Desktop | Clipboard and Retina resolution |
+| SSH and AWS | Which `ssh` and `aws` programs to use |
+
+## Not done yet
+
+- SFTP: connections can be created and saved, but not opened.
+- Starting a tunnel automatically: the switch is saved, but has no effect yet.
+- RDP: sound, copying files or pictures through the clipboard, several screens, and RD Gateway.
+- Importing from Royal TSX (`.rtsz`) and from `~/.ssh/config`.
+- Signing in to AWS SSO and choosing instances from a list.
+
+The plan is in [docs/roadmap.md](docs/roadmap.md), and what changed in each version is in
+[CHANGELOG.md](CHANGELOG.md).
+
+## Building from source
+
+Needs Xcode and [Homebrew](https://brew.sh).
 
 ```sh
 brew install xcodegen cmake ninja pkgconf
-scripts/build-freerdp.sh   # once, a few minutes
+scripts/build-freerdp.sh    # once; builds FreeRDP and OpenSSL, takes a few minutes
 xcodegen generate
 open MeiConnect.xcodeproj
 ```
 
-Core logic lives in `Packages/MeiConnectCore` and has its own tests:
+If Xcode's Metal toolchain is not installed, build on the command line and leave out SwiftTerm's shaders:
+
+```sh
+xcodebuild -project MeiConnect.xcodeproj -scheme MeiConnect -derivedDataPath build \
+  -skipPackagePluginValidation -skipMacroValidation EXCLUDED_SOURCE_FILE_NAMES=Shaders.metal build
+```
+
+The logic without a user interface has its own tests:
 
 ```sh
 swift test --package-path Packages/MeiConnectCore
 ```
 
-## Layout
+How to make a release is described in [docs/releasing.md](docs/releasing.md).
 
 | Path | What |
 | --- | --- |
-| `Packages/MeiConnectCore` | Document model, inheritance, command building, encryption. No UI. |
-| `App/Sources` | SwiftUI app: sidebar, tabs, editors, Keychain, session launching. |
-| `project.yml` | XcodeGen project definition. |
-| `docs/` | Document format and roadmap. |
+| `App/Sources` | The app: windows, editors, sessions, RDP, Keychain, updates |
+| `Packages/MeiConnectCore` | Documents, inheritance, commands, encryption and update checks, without a user interface |
+| `scripts` | Building FreeRDP and making a release |
+| `docs` | Document format, releasing and roadmap |
+| `project.yml` | The Xcode project, for XcodeGen |
+
+## Licenses
+
+Copyright © 2026 Jacob Berelman.
+
+MeiConnect contains [FreeRDP](https://www.freerdp.com) (Apache License 2.0),
+[OpenSSL](https://www.openssl.org) (Apache License 2.0) and
+[SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) (MIT License). Their license texts are inside
+the app and open from its About window.
+
+MeiConnect is not connected to Royal Apps, Microsoft or Amazon.

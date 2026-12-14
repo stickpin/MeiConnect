@@ -35,12 +35,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static var settleChanges: () -> Bool = { true }
     /// Opens documents from Finder. Set by `AppModel`.
     static var openFiles: ([URL]) -> Void = { _ in }
+    /// Set once the user agreed to an update; the questions below were asked by then.
+    static var isUpdating = false
+
+    /// Before an update replaces and reopens the app. False when the user wants to go back.
+    static func agreeToUpdate() -> Bool {
+        let count = openConnectionCount()
+        if count > 0 {
+            let alert = NSAlert()
+            alert.messageText = "Install the update now?"
+            alert.informativeText = count == 1 ? "MeiConnect opens again afterwards. The open connection will be closed."
+                : "MeiConnect opens again afterwards. The \(count) open connections will be closed."
+            alert.addButton(withTitle: "Install and Reopen")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        }
+        return settleChanges()
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         Self.openFiles(urls.filter(\.isFileURL))
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if Self.isUpdating { return .terminateNow }
         guard confirmQuit() else { return .terminateCancel }
         return Self.settleChanges() ? .terminateNow : .terminateCancel
     }

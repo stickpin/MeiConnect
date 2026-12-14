@@ -36,7 +36,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
-        case .general: return "What MeiConnect asks before it closes something."
+        case .general: return "Updates, and what MeiConnect asks before it closes something."
         case .appearance: return "Colors, and how the navigation panel behaves."
         case .files: return "Where your connections are stored, and how they are saved and protected."
         case .terminal: return "The font of SSH sessions."
@@ -48,7 +48,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     /// Other words to find a page with.
     private var keywords: String {
         switch self {
-        case .general: return "confirm ask quit close tab warning"
+        case .general: return "confirm ask quit close tab warning update version automatic"
         case .appearance: return "theme dark light navigation panel auto-hide delay seconds"
         case .files: return "document save auto-save location folder password encryption touch id finder"
         case .terminal: return "font size monaco text ssh"
@@ -169,8 +169,20 @@ struct SearchField: View {
 private struct GeneralSettings: View {
     @AppStorage(Confirmation.closeTab.rawValue) private var confirmCloseTab = true
     @AppStorage(Confirmation.quit.rawValue) private var confirmQuit = true
+    @AppStorage(Updater.automaticKey) private var checkAutomatically = true
 
     var body: some View {
+        Section("Updates") {
+            Toggle("Check for updates once a day", isOn: $checkAutomatically)
+            LabeledContent("Version \(Updater.currentVersion)") {
+                HStack {
+                    if let date = Updater.shared.lastCheck {
+                        Text("Last checked \(date.formatted(date: .abbreviated, time: .shortened))").foregroundStyle(.secondary)
+                    }
+                    Button("Check Now") { Updater.shared.check() }
+                }
+            }
+        }
         Section("Ask before") {
             Toggle("Closing a tab with an open connection", isOn: $confirmCloseTab)
             Toggle("Quitting MeiConnect", isOn: $confirmQuit)

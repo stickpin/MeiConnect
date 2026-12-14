@@ -20,6 +20,10 @@ targets:
       - path: build/deps/freerdp/licenses
         type: folder
         buildPhase: resources
+    postBuildScripts:
+      - name: Add SwiftTerm's license
+        script: cp "$SRCROOT/App/Licenses/SwiftTerm.txt" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/licenses/SwiftTerm.txt"
+        basedOnDependencyAnalysis: false
     dependencies:
       - package: MeiConnectCore
       - package: SwiftTerm
@@ -28,9 +32,10 @@ targets:
       properties:
         CFBundleName: MeiConnect
         CFBundleDisplayName: MeiConnect
-        CFBundleShortVersionString: "0.1.0"
+        CFBundleShortVersionString: "1.0"
         CFBundleVersion: "1"
         LSMinimumSystemVersion: "14.0"
+        NSHumanReadableCopyright: "Copyright © 2026 Jacob Berelman.\nAll rights reserved."
         LSApplicationCategoryType: public.app-category.developer-tools
         CFBundleDocumentTypes:
           - CFBundleTypeName: MeiConnect Document

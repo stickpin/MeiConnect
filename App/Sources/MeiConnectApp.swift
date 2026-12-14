@@ -19,8 +19,13 @@ struct MeiConnectApp: App {
                 // A file opened from Finder goes to this window instead of a new one.
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 .onAppear { model.appearance.apply() }
+                .task { await Updater.shared.checkInBackground() }
         }
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About MeiConnect") { AboutPanel.show() }
+                Button("Check for Updates…") { Updater.shared.check() }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Document…") { FilePanels.newDocument(model) }
                     .keyboardShortcut("n", modifiers: .command)
