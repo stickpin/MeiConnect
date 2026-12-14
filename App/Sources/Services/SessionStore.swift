@@ -10,6 +10,7 @@ struct SessionTab: Identifiable, Hashable {
         case dashboard(documentID: String, folderID: String)
         case notice(String)
         case tunnel
+        case rdp
     }
 
     let id = UUID()
@@ -21,7 +22,7 @@ struct SessionTab: Identifiable, Hashable {
     var itemID: String?
 
     /// True while the tab has a live session (not a folder page or a notice).
-    var isConnection: Bool { isRunning && (kind == .terminal || kind == .tunnel) }
+    var isConnection: Bool { isRunning && (kind == .terminal || kind == .tunnel || kind == .rdp) }
 }
 
 /// A session running in iTerm2. Its launcher script writes its process id to a file and then
@@ -106,11 +107,13 @@ final class SessionStore {
     @ObservationIgnored private var terminals: [UUID: LocalProcessTerminalView] = [:]
     @ObservationIgnored private var delegates: [UUID: TerminalDelegate] = [:]
     private var tunnelRuns: [UUID: TunnelRun] = [:]
+    private var rdpSessions: [UUID: RDPSession] = [:]
 
     init() {
         defaultTerminal = TerminalApp(rawValue: UserDefaults.standard.string(forKey: "defaultTerminal") ?? "") ?? .iterm2
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             self?.tunnelRuns.values.forEach { $0.stop() }
+            self?.rdpSessions.values.forEach { $0.stop() }
         }
     }
 
@@ -150,8 +153,7 @@ final class SessionStore {
                 openBuiltinTerminal(command, item: item)
             }
         case .rdp:
-            addTab(SessionTab(title: item.name, type: .rdp, kind: .notice(
-                "Embedded RDP (FreeRDP) is planned for milestone 5. This connection is saved and will open here.")))
+            try openRDP(item: item, in: document)
         case .sftp:
             addTab(SessionTab(title: item.name, type: .sftp, kind: .notice(
                 "The SFTP browser is planned for milestone 4.")))
@@ -244,6 +246,39 @@ final class SessionStore {
         tunnelRuns[id]
     }
 
+    // MARK: - RDP
+
+    private func openRDP(item: Item, in document: MeiDocument) throws {
+        let options = launchOptions
+        let session = try RDPSession(itemName: item.name, workDirectory: Self.workDirectory) { port in
+            try RDPPlan.build(item: item, in: document, localPort: port, options: options)
+        }
+        let id: UUID
+        // Like a tunnel: an open desktop is shown again, an ended one reconnects with the item's
+        // current settings.
+        if let existing = tabs.first(where: { $0.kind == .rdp && $0.itemID == item.id }) {
+            activeTabID = existing.id
+            if rdpSessions[existing.id]?.isRunning == true { return }
+            id = existing.id
+            if let old = rdpSessions[id] { session.keepSignIn(of: old) }
+        } else {
+            var tab = SessionTab(title: item.name, type: .rdp, kind: .rdp)
+            tab.itemID = item.id
+            addTab(tab)
+            id = tab.id
+        }
+        session.onStateChange = { [weak self] running in
+            guard let self, let index = self.tabs.firstIndex(where: { $0.id == id }) else { return }
+            self.tabs[index].isRunning = running
+        }
+        rdpSessions[id] = session
+        session.start()
+    }
+
+    func rdpSession(for id: UUID?) -> RDPSession? {
+        id.flatMap { rdpSessions[$0] }
+    }
+
     private func addTab(_ tab: SessionTab) {
         tabs.append(tab)
         activeTabID = tab.id
@@ -255,6 +290,7 @@ final class SessionStore {
         }
         delegates.removeValue(forKey: id)
         tunnelRuns.removeValue(forKey: id)?.stop()
+        rdpSessions.removeValue(forKey: id)?.stop()
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs.remove(at: index)
         if activeTabID == id {

@@ -78,7 +78,9 @@ public struct LaunchOptions: Hashable, Sendable {
 
 public enum CommandError: Error, Equatable, CustomStringConvertible {
     case notATerminalConnection(ItemType)
+    case notAnRDPConnection(ItemType)
     case missingHost
+    case missingJumpHost
     case missingSSMTarget
     case noForwards
     case ssmForwardMustBeLocal(Int)
@@ -87,6 +89,8 @@ public enum CommandError: Error, Equatable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .notATerminalConnection(let type): return "\(type.badge) items do not open a terminal."
+        case .notAnRDPConnection(let type): return "\(type.badge) items are not remote desktops."
+        case .missingJumpHost: return "The connection uses an SSH jump host but none is set."
         case .missingHost: return "The connection has no host."
         case .missingSSMTarget: return "The connection uses AWS SSM but has no target instance."
         case .noForwards: return "The tunnel has no ports to forward."
@@ -217,18 +221,26 @@ public enum TunnelCommandBuilder {
             var host = String(destination[..<colon])
             if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
             let port = String(destination[destination.index(after: colon)...])
-            var args = ["ssm", "start-session", "--target", target]
-            if ["localhost", "127.0.0.1", "::1"].contains(host.lowercased()) {
-                args += ["--document-name", "AWS-StartPortForwardingSession",
-                         "--parameters", "portNumber=\(port),localPortNumber=\(forward.sourcePort)"]
-            } else {
-                args += ["--document-name", "AWS-StartPortForwardingSessionToRemoteHost",
-                         "--parameters", "host=\(host),portNumber=\(port),localPortNumber=\(forward.sourcePort)"]
-            }
-            if let profile = nonEmpty(settings.aws?.profile) { args += ["--profile", profile] }
-            if let region = nonEmpty(settings.aws?.region) { args += ["--region", region] }
-            return TerminalCommand(executable: options.awsPath, arguments: args, pathPrefix: options.extraPath)
+            return ssmPortForward(target: target, host: host, port: port, localPort: forward.sourcePort,
+                                  aws: settings.aws, options: options)
         }
+    }
+
+    /// One AWS SSM session that listens on `localPort` on this Mac and reaches `host:port`
+    /// from the target instance; a local host name means the instance itself.
+    static func ssmPortForward(target: String, host: String, port: String, localPort: Int,
+                               aws: AWSSettings?, options: LaunchOptions) -> TerminalCommand {
+        var args = ["ssm", "start-session", "--target", target]
+        if ["localhost", "127.0.0.1", "::1"].contains(host.lowercased()) {
+            args += ["--document-name", "AWS-StartPortForwardingSession",
+                     "--parameters", "portNumber=\(port),localPortNumber=\(localPort)"]
+        } else {
+            args += ["--document-name", "AWS-StartPortForwardingSessionToRemoteHost",
+                     "--parameters", "host=\(host),portNumber=\(port),localPortNumber=\(localPort)"]
+        }
+        if let profile = nonEmpty(aws?.profile) { args += ["--profile", profile] }
+        if let region = nonEmpty(aws?.region) { args += ["--region", region] }
+        return TerminalCommand(executable: options.awsPath, arguments: args, pathPrefix: options.extraPath)
     }
 
     private static func nonEmpty(_ value: String?) -> String? {

@@ -49,6 +49,12 @@ struct SessionAreaView: View {
                     .frame(maxWidth: 420)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .rdp:
+            if let session = model.sessions.rdpSession(for: tab.id) {
+                RDPTabView(session: session, isActive: tab.id == model.sessions.activeTabID,
+                           onClose: { model.closeTab(tab.id) })
+                    .id(ObjectIdentifier(session))
+            }
         case .tunnel:
             if let run = model.sessions.tunnelRun(for: tab.id) {
                 TunnelSessionView(run: run,
@@ -306,6 +312,7 @@ func transportText(_ transport: Transport?, type: ItemType) -> String {
     switch transport?.kind ?? .direct {
     case .direct: return "Direct"
     case .sshJump: return "SSH jump host" + (transport?.jumpHost.map { " \($0)" } ?? "")
+    case .ssm where type == .rdp: return "AWS SSM"
     case .ssm: return (transport?.ssmMode ?? .ssh) == .shell ? "AWS SSM shell" : "AWS SSM (SSH over SSM)"
     }
 }

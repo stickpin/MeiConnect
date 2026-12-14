@@ -19,7 +19,11 @@ folders and connections, with sessions in tabs, and first-class AWS Systems Mana
   MeiConnect for them through `SSH_ASKPASS`, so no key or password file is written to disk.
 - Properties inspector showing effective settings and the exact command that will run.
 
-RDP, SFTP and tunnels can be created and saved now; their sessions arrive in later milestones.
+- **RDP** in a tab (FreeRDP), direct, through an SSH jump host, or over AWS SSM. The desktop
+  follows the tab's size, and copied text goes both ways. ⌘C, ⌘V and the like act as Ctrl on
+  the server; ⌘ alone is the Windows key. Servers' certificates are trusted once, then remembered.
+
+SFTP connections can be created and saved now; their sessions arrive in a later milestone.
 
 ## Requirements
 
@@ -44,7 +48,8 @@ control iTerm2. Allow it (System Settings > Privacy & Security > Automation).
 ## Building locally
 
 ```sh
-brew install xcodegen
+brew install xcodegen cmake ninja pkgconf
+scripts/build-freerdp.sh   # once, a few minutes
 xcodegen generate
 open MeiConnect.xcodeproj
 ```

@@ -5,6 +5,8 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("sshPath") private var sshPath = ""
     @AppStorage("awsPath") private var awsPath = ""
+    @AppStorage(RDPSession.retinaKey) private var rdpRetina = false
+    @AppStorage(RDPSession.clipboardKey) private var rdpClipboard = true
     @AppStorage(Confirmation.closeTab.rawValue) private var confirmCloseTab = true
     @AppStorage(Confirmation.quit.rawValue) private var confirmQuit = true
 
@@ -19,6 +21,13 @@ struct SettingsView: View {
                 Picker("Navigation panel", selection: $model.navigationMode) {
                     ForEach(NavigationMode.allCases) { Text($0.label).tag($0) }
                 }
+            }
+            Section("Remote Desktop (RDP)") {
+                Toggle("Share copied text with the server", isOn: $rdpClipboard)
+                Toggle("Sharp picture on Retina displays", isOn: $rdpRetina)
+                Text("Applies to connections opened from now on.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Confirmations") {
                 Toggle("Ask before closing a tab with an open connection", isOn: $confirmCloseTab)
@@ -59,7 +68,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 660)
+        .frame(width: 480, height: 720)
     }
 
     /// Keeps a saved font selectable even if it was uninstalled since.

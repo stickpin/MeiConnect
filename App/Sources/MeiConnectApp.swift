@@ -35,6 +35,10 @@ struct MeiConnectApp: App {
                 Button("Edit…") { if let ref = model.selection { model.beginEdit(ref) } }
                     .keyboardShortcut("i", modifiers: .command)
                 Divider()
+                Button("Send Ctrl+Alt+Delete") {
+                    model.sessions.rdpSession(for: model.sessions.activeTabID)?.view.client?.sendCtrlAltDelete()
+                }
+                .disabled(model.sessions.rdpSession(for: model.sessions.activeTabID)?.isConnected != true)
                 Button("Close Tab") {
                     model.closeTab(model.sessions.activeTabID)
                 }
