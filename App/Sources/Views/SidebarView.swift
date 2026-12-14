@@ -6,8 +6,9 @@ import UniformTypeIdentifiers
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @State private var filter = ""
-    @State private var dragged: NodeRef?
+    /// Where the item being dragged would go, and in which document.
     @State private var dropTarget: DropPlace?
+    @State private var dropDocument: String?
 
     var body: some View {
         @Bindable var model = model
@@ -36,9 +37,13 @@ struct SidebarView: View {
                 ForEach(model.closedDocuments) { closedDocument($0) }
             }
             .listStyle(.sidebar)
-            .background(ListDrop(dragged: dragged, place: dropPlace) { dropTarget = $0 } onDrop: { place in
-                if let dragged { model.move(dragged, to: place) }
-                dragged = nil
+            .background(ListDrag(selectedRow: selectedRow, rowItem: rowItem, place: dropPlace) { ref in
+                model.selectionTag = ref.tag
+            } onTarget: { ref, place in
+                dropTarget = place
+                dropDocument = ref.documentID
+            } onDrop: { ref, place in
+                model.move(ref, to: place)
             })
             .overlay {
                 if model.documents.isEmpty, model.closedDocuments.isEmpty {
@@ -76,7 +81,7 @@ struct SidebarView: View {
                                onDisconnect: { model.sessions.disconnect(itemID: item.id) })
             .tag(ref.tag)
             .listRowBackground(SelectionBackground(isSelected: selected))
-            .modifier(DragRow(ref: ref, isEnabled: filter.isEmpty, dragged: $dragged, target: dropTarget)))
+            .overlay { DropMarker(id: item.id, target: dropTarget) })
     }
 
     private func documentHeader(_ open: OpenDocument) -> some View {
@@ -100,17 +105,15 @@ struct SidebarView: View {
             Button("Close Document") { model.close(documentID: open.id) }
         }
         .background {
-            if let place = dropTarget, place == .top || place == .bottom, dragged?.documentID == open.id {
+            if let place = dropTarget, place == .top || place == .bottom, dropDocument == open.id {
                 RoundedRectangle(cornerRadius: 5).stroke(Color.accentColor, lineWidth: 2).padding(.horizontal, -6).padding(.vertical, -3)
             }
         }
     }
 
-    /// Where a drop on this row of the list goes; `part` is how far down the row it is, from 0 to 1.
-    /// The edges of a row mean next to it, the middle of a folder means into it. The header is the
-    /// start of the document, and the space below the rows the end.
-    private func dropPlace(row: Int, part: CGFloat) -> DropPlace? {
-        guard let dragged, let open = model.document(id: dragged.documentID) else { return nil }
+    /// The rows of the open documents from the top; a document's own row has no item.
+    /// Locked and unreadable documents come below them.
+    private var rows: [(documentID: String, item: Item?)] {
         var rows: [(documentID: String, item: Item?)] = []
         func add(_ items: [Item], _ documentID: String) {
             for item in items {
@@ -122,9 +125,29 @@ struct SidebarView: View {
             rows.append((open.id, nil))
             add(open.document.items, open.id)
         }
+        return rows
+    }
+
+    private var selectedRow: Int? {
+        guard filter.isEmpty, let itemID = model.selection?.itemID else { return nil }
+        return rows.firstIndex { $0.item?.id == itemID }
+    }
+
+    /// The item in a row, if it can be dragged. Search results have no order to change.
+    private func rowItem(_ row: Int) -> NodeRef? {
+        let rows = rows
+        guard filter.isEmpty, rows.indices.contains(row), let item = rows[row].item else { return nil }
+        return NodeRef(documentID: rows[row].documentID, itemID: item.id)
+    }
+
+    /// Where a drop on this row of the list goes; `part` is how far down the row it is, from 0 to 1.
+    /// The edges of a row mean next to it, the middle of a folder means into it. The header is the
+    /// start of the document, and the space below the rows the end.
+    private func dropPlace(_ dragged: NodeRef, row: Int, part: CGFloat) -> DropPlace? {
+        let rows = rows
         let place: DropPlace
         if rows.indices.contains(row) {
-            guard rows[row].documentID == open.id else { return nil }
+            guard rows[row].documentID == dragged.documentID else { return nil }
             if let item = rows[row].item {
                 let isFolder = item.type == .folder
                 let edge = isFolder ? 0.25 : 0.5
@@ -136,7 +159,7 @@ struct SidebarView: View {
         } else {
             place = .bottom
         }
-        return model.canMove(dragged, to: place, in: open.id) ? place : nil
+        return model.canMove(dragged, to: place, in: dragged.documentID) ? place : nil
     }
 
     /// A locked file, or one that could not be read.
@@ -216,58 +239,52 @@ struct SidebarView: View {
     }
 }
 
-/// Makes a row draggable, and marks where a dragged item would go.
-private struct DragRow: ViewModifier {
-    let ref: NodeRef
-    let isEnabled: Bool
-    @Binding var dragged: NodeRef?
+/// Shows at a row where the dragged item would go.
+private struct DropMarker: View {
+    let id: String
     let target: DropPlace?
 
-    func body(content: Content) -> some View {
-        content
-            .contentShape(Rectangle())
-            .overlay { marker(ref.itemID ?? "").padding(.vertical, -8) }
-            .onDrag {
-                dragged = isEnabled ? ref : nil
-                let provider = NSItemProvider()
-                provider.registerDataRepresentation(forTypeIdentifier: UTType.meiconnectItem.identifier, visibility: .ownProcess) { done in
-                    done(Data(ref.tag.utf8), nil)
-                    return nil
-                }
-                return provider
+    var body: some View {
+        Group {
+            switch target {
+            case .into(id):
+                RoundedRectangle(cornerRadius: 5).stroke(Color.accentColor, lineWidth: 2).padding(.horizontal, -4).padding(.vertical, 3)
+            case .before(id), .after(id):
+                Capsule().fill(Color.accentColor).frame(height: 2)
+                    .frame(maxHeight: .infinity, alignment: target == .before(id) ? .top : .bottom)
+            default: EmptyView()
             }
-    }
-
-    @ViewBuilder
-    private func marker(_ id: String) -> some View {
-        switch target {
-        case .into(id):
-            RoundedRectangle(cornerRadius: 5).stroke(Color.accentColor, lineWidth: 2).padding(.horizontal, -4).padding(.vertical, 3)
-        case .before(id), .after(id):
-            Capsule().fill(Color.accentColor).frame(height: 2)
-                .frame(maxHeight: .infinity, alignment: target == .before(id) ? .top : .bottom)
-        default: EmptyView()
         }
+        .padding(.vertical, -8)
+        .allowsHitTesting(false)
     }
 }
 
-/// Takes drops anywhere in the list. SwiftUI's own drop areas are as small as the text of a row
-/// and leave out the space below the rows, so this lays one view over the whole table.
-/// Clicks go through it.
-private struct ListDrop: NSViewRepresentable {
-    let dragged: NodeRef?
+/// Moves rows by dragging. SwiftUI's own dragging does not do here: in a list it competes with the
+/// table's selection, so that a drag often does not start, and its drop areas are only as big as
+/// the text of a row. This starts the drag itself and lays one view for drops over the whole table.
+private struct ListDrag: NSViewRepresentable {
+    /// The only row that may be selected; nil when the selected item is not in view.
+    let selectedRow: Int?
+    let rowItem: (Int) -> NodeRef?
     /// The place for a row and how far down the row it is, from 0 to 1.
-    let place: (Int, CGFloat) -> DropPlace?
-    let onTarget: (DropPlace?) -> Void
-    let onDrop: (DropPlace) -> Void
+    let place: (NodeRef, Int, CGFloat) -> DropPlace?
+    let onPress: (NodeRef) -> Void
+    let onTarget: (NodeRef, DropPlace?) -> Void
+    let onDrop: (NodeRef, DropPlace) -> Void
 
-    final class Zone: NSView {
-        var owner: ListDrop?
+    static let type = NSPasteboard.PasteboardType(UTType.meiconnectItem.identifier)
+
+    final class Zone: NSView, NSDraggingSource {
+        var owner: ListDrag?
         private weak var table: NSTableView?
+        private var monitor: Any?
+        private var dragged: NodeRef?
         private var target: DropPlace?
 
         override var isFlipped: Bool { true }
 
+        /// Clicks go through to the table.
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         func cover(_ table: NSTableView) {
@@ -275,16 +292,97 @@ private struct ListDrop: NSViewRepresentable {
             if table.subviews.last !== self { table.addSubview(self, positioned: .above, relativeTo: nil) }
             frame = table.bounds
             autoresizingMask = [.width, .height]
+            selectOnlyOneRow()
         }
 
+        /// The rows draw their selection themselves. The table's own highlight would come on top,
+        /// and after a move SwiftUI leaves rows selected in the table that no longer are.
+        private func selectOnlyOneRow() {
+            guard let table, let owner else { return }
+            if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+            let rows = owner.selectedRow.map { IndexSet(integer: $0) } ?? []
+            if table.selectedRowIndexes.count > 1, rows.allSatisfy({ $0 < table.numberOfRows }) {
+                table.selectRowIndexes(rows, byExtendingSelection: false)
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil {
+                stop()
+            } else if monitor == nil {
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                    self?.pressed(event) ?? event
+                }
+            }
+        }
+
+        func stop() {
+            monitor.map(NSEvent.removeMonitor)
+            monitor = nil
+        }
+
+        // MARK: Picking up
+
+        /// Waits to see whether a press on a row becomes a drag. If not, the table gets the click as usual.
+        private func pressed(_ event: NSEvent) -> NSEvent? {
+            guard let table, let window, event.window === window, window.attachedSheet == nil,
+                  !event.modifierFlags.contains(.control),
+                  let hit = window.contentView?.superview?.hitTest(event.locationInWindow),
+                  hit.isDescendant(of: table), !(hit is NSControl) || hit === table else { return event }
+            let start = table.convert(event.locationInWindow, from: nil)
+            let row = table.row(at: start)
+            // The right end of a row holds the ⏏ button.
+            guard row >= 0, start.x < table.bounds.maxX - 36, let item = owner?.rowItem(row) else { return event }
+            owner?.onPress(item)
+            let kinds: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp]
+            // A release stays in the queue, so that the table sees the click complete.
+            while let next = window.nextEvent(matching: kinds, until: .distantFuture, inMode: .eventTracking, dequeue: false),
+                  next.type == .leftMouseDragged {
+                _ = window.nextEvent(matching: kinds, until: .distantFuture, inMode: .eventTracking, dequeue: true)
+                let point = table.convert(next.locationInWindow, from: nil)
+                if hypot(point.x - start.x, point.y - start.y) > 4 {
+                    pickUp(item, row: row, event)
+                    return nil
+                }
+            }
+            return event
+        }
+
+        private func pickUp(_ item: NodeRef, row: Int, _ event: NSEvent) {
+            guard let table, let view = table.rowView(atRow: row, makeIfNecessary: false) else { return }
+            let content = NSPasteboardItem()
+            content.setString(item.tag, forType: ListDrag.type)
+            let dragging = NSDraggingItem(pasteboardWriter: content)
+            let image = NSImage(size: view.bounds.size)
+            if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                image.addRepresentation(bitmap)
+            }
+            dragging.setDraggingFrame(convert(view.bounds, from: view), contents: image)
+            dragged = item
+            beginDraggingSession(with: [dragging], event: event, source: self)
+        }
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            context == .withinApplication ? .move : []
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
+            set(nil)
+            dragged = nil
+        }
+
+        // MARK: Dropping
+
         private func update(_ sender: NSDraggingInfo) -> NSDragOperation {
-            guard let table, let owner, owner.dragged != nil else { return [] }
+            guard let table, let owner, let dragged, table.numberOfRows > 0 else { return [] }
             let y = table.convert(sender.draggingLocation, from: nil).y
             // The gap above a section belongs to the row before it.
             let row = (0..<table.numberOfRows).last { table.rect(ofRow: $0).minY <= y } ?? 0
             let rect = table.rect(ofRow: row)
             let isBelow = row == table.numberOfRows - 1 && y > rect.maxY
-            set(owner.place(isBelow ? table.numberOfRows : row, min(1, max(0, (y - rect.minY) / max(1, rect.height)))))
+            set(owner.place(dragged, isBelow ? table.numberOfRows : row, min(1, max(0, (y - rect.minY) / max(1, rect.height)))))
             scroll(table, y)
             return target == nil ? [] : .move
         }
@@ -298,9 +396,9 @@ private struct ListDrop: NSViewRepresentable {
         }
 
         private func set(_ new: DropPlace?) {
-            guard new != target else { return }
+            guard new != target, let dragged else { return }
             target = new
-            owner?.onTarget(new)
+            owner?.onTarget(dragged, new)
         }
 
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { update(sender) }
@@ -309,19 +407,18 @@ private struct ListDrop: NSViewRepresentable {
 
         override func draggingExited(_ sender: NSDraggingInfo?) { set(nil) }
 
-        override func draggingEnded(_ sender: NSDraggingInfo) { set(nil) }
-
         override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-            guard update(sender) != [], let target else { return false }
-            owner?.onDrop(target)
+            // Exactly where the line was; looking again could scroll the list first.
+            guard let dragged, let target else { return false }
             set(nil)
+            owner?.onDrop(dragged, target)
             return true
         }
     }
 
     func makeCoordinator() -> Zone {
         let zone = Zone()
-        zone.registerForDraggedTypes([NSPasteboard.PasteboardType(UTType.meiconnectItem.identifier)])
+        zone.registerForDraggedTypes([Self.type])
         return zone
     }
 
@@ -340,7 +437,10 @@ private struct ListDrop: NSViewRepresentable {
         }
     }
 
-    static func dismantleNSView(_ view: NSView, coordinator: Zone) { coordinator.removeFromSuperview() }
+    static func dismantleNSView(_ view: NSView, coordinator: Zone) {
+        coordinator.stop()
+        coordinator.removeFromSuperview()
+    }
 
     private static func table(in view: NSView) -> NSTableView? {
         if let table = view as? NSTableView { return table }
