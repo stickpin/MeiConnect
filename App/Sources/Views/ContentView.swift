@@ -98,7 +98,10 @@ struct ContentView: View {
     private func scheduleHide() {
         hideTask?.cancel()
         hideTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(350))
+            // Not in the middle of a drag, which would end with the panel.
+            repeat {
+                try? await Task.sleep(for: .milliseconds(350))
+            } while !Task.isCancelled && NSEvent.pressedMouseButtons != 0
             if !Task.isCancelled { peeking = false }
         }
     }

@@ -312,7 +312,10 @@ private struct ListDrag: NSViewRepresentable {
                 stop()
             } else if monitor == nil {
                 monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-                    self?.pressed(event) ?? event
+                    // nil must stay nil: a table that also gets the press of a drag waits for a
+                    // release that never comes, and takes no clicks until then.
+                    guard let self else { return event }
+                    return self.pressed(event)
                 }
             }
         }
