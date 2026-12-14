@@ -32,7 +32,6 @@ targets:
         CFBundleVersion: "1"
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.developer-tools
-        NSAppleEventsUsageDescription: MeiConnect opens your SSH sessions in iTerm2.
         CFBundleDocumentTypes:
           - CFBundleTypeName: MeiConnect Document
             CFBundleTypeRole: Editor
@@ -44,10 +43,6 @@ targets:
             UTTypeConformsTo: [public.json]
             UTTypeTagSpecification:
               public.filename-extension: [meiconnect]
-    entitlements:
-      path: App/MeiConnect.entitlements
-      properties:
-        com.apple.security.automation.apple-events: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.meiconnect.MeiConnect

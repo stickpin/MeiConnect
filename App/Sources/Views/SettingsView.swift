@@ -1,101 +1,365 @@
 import MeiConnectCore
 import SwiftUI
 
+/// The pages of the Settings window.
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case general, appearance, files, terminal, remoteDesktop, tools
+
+    static let groups: [(title: String, pages: [SettingsPage])] = [
+        ("MeiConnect", [.general, .appearance, .files]),
+        ("Connections", [.terminal, .remoteDesktop, .tools])
+    ]
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .appearance: return "Appearance"
+        case .files: return "Connection Files"
+        case .terminal: return "Terminal"
+        case .remoteDesktop: return "Remote Desktop"
+        case .tools: return "SSH and AWS"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .general: return "gearshape"
+        case .appearance: return "paintbrush"
+        case .files: return "doc.text"
+        case .terminal: return "terminal"
+        case .remoteDesktop: return "display"
+        case .tools: return "wrench.and.screwdriver"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .general: return "What MeiConnect asks before it closes something."
+        case .appearance: return "Colors, and how the navigation panel behaves."
+        case .files: return "Where your connections are stored, and how they are saved and protected."
+        case .terminal: return "The font of SSH sessions."
+        case .remoteDesktop: return "Defaults for RDP connections."
+        case .tools: return "The command line tools MeiConnect uses for SSH and AWS SSM."
+        }
+    }
+
+    /// Other words to find a page with.
+    private var keywords: String {
+        switch self {
+        case .general: return "confirm ask quit close tab warning"
+        case .appearance: return "theme dark light navigation panel auto-hide delay seconds"
+        case .files: return "document save auto-save location folder password encryption touch id finder"
+        case .terminal: return "font size monaco text ssh"
+        case .remoteDesktop: return "rdp clipboard copy paste retina sharp windows"
+        case .tools: return "path ssh aws cli ssm session manager"
+        }
+    }
+
+    func matches(_ search: String) -> Bool {
+        let words = search.split(separator: " ")
+        return words.allSatisfy { "\(title) \(keywords)".localizedCaseInsensitiveContains($0) }
+    }
+}
+
 struct SettingsView: View {
-    @Environment(AppModel.self) private var model
-    @AppStorage("sshPath") private var sshPath = ""
-    @AppStorage("awsPath") private var awsPath = ""
-    @AppStorage(PanelDelay.key) private var panelDelay = PanelDelay.short
-    @AppStorage(RDPSession.retinaKey) private var rdpRetina = false
-    @AppStorage(RDPSession.clipboardKey) private var rdpClipboard = true
+    @AppStorage("settingsPage") private var page = SettingsPage.general
+    @State private var search = ""
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 210)
+            Divider()
+            VStack(spacing: 0) {
+                header
+                Divider()
+                Form { content }.formStyle(.grouped)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .resizableWindow("settings", min: CGSize(width: 760, height: 500), first: CGSize(width: 860, height: 600))
+    }
+
+    private var selection: Binding<SettingsPage?> {
+        Binding(get: { page }, set: { if let new = $0 { page = new } })
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            SearchField(text: $search).padding(10)
+            List(selection: selection) {
+                ForEach(SettingsPage.groups, id: \.title) { group in
+                    let pages = group.pages.filter { search.isEmpty || $0.matches(search) }
+                    if !pages.isEmpty {
+                        Section(group.title) {
+                            ForEach(pages, id: \.self) { item in
+                                let selected = item == page
+                                Label { Text(item.title) } icon: {
+                                    Image(systemName: item.icon).foregroundStyle(selected ? Color.white : Color.accentColor)
+                                }
+                                .foregroundStyle(selected ? Color.white : Color.primary)
+                                .tag(item)
+                                .listRowBackground(SelectionBackground(isSelected: selected))
+                            }
+                        }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+        }
+        .onChange(of: search) { _, text in
+            let found = SettingsPage.allCases.filter { $0.matches(text) }
+            if !text.isEmpty, !found.contains(page), let first = found.first { page = first }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            Image(systemName: page.icon)
+                .font(.system(size: 26))
+                .foregroundStyle(.secondary)
+                .frame(width: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(page.title).font(.title2.weight(.semibold))
+                Text(page.summary).foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 14)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch page {
+        case .general: GeneralSettings()
+        case .appearance: AppearanceSettings()
+        case .files: FileSettings()
+        case .terminal: TerminalSettings()
+        case .remoteDesktop: RemoteDesktopSettings()
+        case .tools: ToolSettings()
+        }
+    }
+}
+
+struct SearchField: View {
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search", text: $text).textFieldStyle(.plain)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Clear")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.12)))
+    }
+}
+
+// MARK: - Pages
+
+private struct GeneralSettings: View {
     @AppStorage(Confirmation.closeTab.rawValue) private var confirmCloseTab = true
     @AppStorage(Confirmation.quit.rawValue) private var confirmQuit = true
 
     var body: some View {
+        Section("Ask before") {
+            Toggle("Closing a tab with an open connection", isOn: $confirmCloseTab)
+            Toggle("Quitting MeiConnect", isOn: $confirmQuit)
+        }
+    }
+}
+
+private struct AppearanceSettings: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(PanelDelay.key) private var panelDelay = PanelDelay.short
+
+    var body: some View {
         @Bindable var model = model
-        @Bindable var sessions = model.sessions
-        Form {
-            Section("Appearance") {
-                Picker("Theme", selection: $model.appearance) {
-                    ForEach(AppearanceSetting.allCases) { Text($0.label).tag($0) }
-                }
-                Picker("Navigation panel", selection: $model.navigationMode) {
-                    ForEach(NavigationMode.allCases) { Text($0.label).tag($0) }
-                }
-                Picker("Auto-hide panel opens after", selection: $panelDelay) {
-                    ForEach(PanelDelay.allCases) { Text($0.label).tag($0) }
-                }
-            }
-            Section("Connection files") {
-                Toggle("Save changes automatically", isOn: $model.autoSave)
-                ForEach(model.documents) { open in
-                    LabeledContent {
-                        Button("Save As…") { FilePanels.saveAs(open, model) }
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([open.url]) }
-                    } label: {
-                        Label(open.document.name, systemImage: open.key == nil ? "doc.text" : "lock")
-                        Text((open.url.path as NSString).abbreviatingWithTildeInPath)
-                            .truncationMode(.middle)
-                            .lineLimit(1)
-                            .help(open.url.path)
-                    }
-                }
-                Text("Use Save As to keep a file somewhere else. A password is set with File > Password Protection.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("Remote Desktop (RDP)") {
-                Toggle("Share copied text with the server", isOn: $rdpClipboard)
-                Toggle("Sharp picture on Retina displays", isOn: $rdpRetina)
-                Text("Applies to connections opened from now on. Each connection can have its own setting for copied text, and shared folders, in its editor.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("Confirmations") {
-                Toggle("Ask before closing a tab with an open connection", isOn: $confirmCloseTab)
-                Toggle("Ask before quitting MeiConnect", isOn: $confirmQuit)
-            }
-            Section("Terminal") {
-                Picker("Open SSH sessions in", selection: $sessions.defaultTerminal) {
-                    Text("iTerm2").tag(TerminalApp.iterm2)
-                    Text("Built-in terminal").tag(TerminalApp.builtin)
-                }
-                if !SessionStore.isITerm2Installed {
-                    Text("iTerm2 is not installed; sessions will use the built-in terminal.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section("Built-in terminal font") {
-                Picker("Font", selection: $sessions.terminalFont.family) {
-                    ForEach(fontFamilies, id: \.self) { Text($0).tag($0) }
-                }
-                Stepper(value: $sessions.terminalFont.size, in: TerminalFont.sizes, step: 1) {
-                    LabeledContent("Size", value: "\(Int(sessions.terminalFont.size)) pt")
-                }
-                HStack {
-                    Text(verbatim: "root@server:~# ls -la 0123")
-                        .font(Font(sessions.terminalFont.nsFont))
-                        .lineLimit(1)
-                    Spacer()
-                    Button("Use Default") { sessions.terminalFont = .standard }
-                        .disabled(sessions.terminalFont == .standard)
-                }
-                Text("Applies to open sessions too." + (SessionStore.isITerm2Installed
-                     ? " iTerm2 sessions use the font of your iTerm2 profile." : ""))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Tools") {
-                TextField("ssh", text: $sshPath, prompt: Text("/usr/bin/ssh"))
-                TextField("aws", text: $awsPath, prompt: Text("aws (found in PATH)"))
+        Section("Colors") {
+            Picker("Theme", selection: $model.appearance) {
+                ForEach(AppearanceSetting.allCases) { Text($0.label).tag($0) }
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 520, height: 760)
+        Section("Navigation panel") {
+            Picker("Panel", selection: $model.navigationMode) {
+                ForEach(NavigationMode.allCases) { Text($0.label).tag($0) }
+            }
+            Picker("Opens after", selection: $panelDelay) {
+                ForEach(PanelDelay.allCases) { Text($0.label).tag($0) }
+            }
+            .disabled(model.navigationMode != .autoHide)
+            Text("With Auto-hide, the panel slides in when the pointer rests on the left edge of the window.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct FileSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var protecting: OpenDocument?
+
+    var body: some View {
+        @Bindable var model = model
+        Section("Saving") {
+            Toggle("Save changes automatically", isOn: $model.autoSave)
+            if !model.autoSave {
+                Text("Save with ⌘S. MeiConnect asks about unsaved changes when you close a file or quit.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        Section {
+            ForEach(model.documents) { open in
+                VStack(alignment: .leading, spacing: 8) {
+                    file(open.document.name, open.url, icon: "doc.text", status: status(of: open))
+                    HStack {
+                        Button("Save As…") { FilePanels.saveAs(open, model) }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([open.url]) }
+                        Button(open.key == nil ? "Set Password…" : "Password…") { protecting = open }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            ForEach(model.closedDocuments) { closed in
+                file(closed.name, closed.url, icon: closed.isLocked ? "lock" : "exclamationmark.triangle",
+                     status: closed.isLocked ? "Locked" : "Could not be opened")
+                    .padding(.vertical, 4)
+            }
+        } header: {
+            HStack {
+                Text("Files")
+                Spacer()
+                Button("Open…") { FilePanels.openDocument(model) }
+                Button("New…") { FilePanels.newDocument(model) }
+            }
+        } footer: {
+            Text("Save As moves on to the new file; the old one stays where it is.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .sheet(item: $protecting) { ProtectionView(documentID: $0.id) }
+    }
+
+    private func status(of open: OpenDocument) -> String {
+        var parts = ["Not encrypted"]
+        if let key = open.key { parts = ["Encrypted"] + (TouchID.hasKey(for: key.derivation) ? ["Touch ID"] : []) }
+        if open.isEdited { parts.append("Unsaved changes") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func file(_ name: String, _ url: URL, icon: String, status: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Image(systemName: icon).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                Text((url.path as NSString).abbreviatingWithTildeInPath)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Text(status).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct TerminalSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var sessions = model.sessions
+        Section("Font") {
+            Picker("Font", selection: $sessions.terminalFont.family) {
+                ForEach(families, id: \.self) { Text($0).tag($0) }
+            }
+            Stepper(value: $sessions.terminalFont.size, in: TerminalFont.sizes, step: 1) {
+                LabeledContent("Size", value: "\(Int(sessions.terminalFont.size)) pt")
+            }
+            Button("Use Default") { sessions.terminalFont = .standard }
+                .disabled(sessions.terminalFont == .standard)
+        }
+        Section {
+            Text(verbatim: "root@server:~# ls -la /var/log\ndrwxr-xr-x  8 root root  4096 Dec 14 10:12 .\n-rw-r-----  1 root adm  52731 Dec 14 10:11 syslog")
+                .font(Font(sessions.terminalFont.nsFont))
+                .foregroundStyle(Color(white: 0.88))
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color(white: 0.07), in: RoundedRectangle(cornerRadius: 6))
+        } header: {
+            Text("Preview")
+        } footer: {
+            Text("Open sessions change too.").font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     /// Keeps a saved font selectable even if it was uninstalled since.
-    private var fontFamilies: [String] {
+    private var families: [String] {
         let current = model.sessions.terminalFont.family
         return TerminalFont.families.contains(current) ? TerminalFont.families : TerminalFont.families + [current]
+    }
+}
+
+private struct RemoteDesktopSettings: View {
+    @AppStorage(RDPSession.retinaKey) private var retina = false
+    @AppStorage(RDPSession.clipboardKey) private var clipboard = true
+
+    var body: some View {
+        Section {
+            Toggle("Share copied text with the server", isOn: $clipboard)
+            Text("A connection can have its own choice: edit it and look under “Share with the server”, where you also choose shared folders.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("Clipboard")
+        }
+        Section {
+            Toggle("Sharp picture on Retina displays", isOn: $retina)
+        } header: {
+            Text("Picture")
+        } footer: {
+            Text("These settings apply to connections opened from now on.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct ToolSettings: View {
+    @AppStorage("sshPath") private var sshPath = ""
+    @AppStorage("awsPath") private var awsPath = ""
+
+    var body: some View {
+        Section {
+            tool("ssh", $sshPath, standard: "/usr/bin/ssh")
+            tool("aws", $awsPath, standard: "aws, found in your PATH")
+        } header: {
+            Text("Programs")
+        } footer: {
+            Text("Leave a field empty to use the standard program. AWS SSM also needs the Session Manager plugin.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func tool(_ name: String, _ path: Binding<String>, standard: String) -> some View {
+        HStack {
+            TextField(name, text: path, prompt: Text(standard))
+            Button("Choose…") {
+                let panel = NSOpenPanel()
+                panel.showsHiddenFiles = true
+                panel.resolvesAliases = false
+                if panel.runModal() == .OK, let url = panel.url { path.wrappedValue = url.path }
+            }
+        }
     }
 }

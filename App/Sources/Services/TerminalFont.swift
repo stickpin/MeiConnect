@@ -16,7 +16,7 @@ struct TerminalFont: Equatable {
         let named = family == Self.systemFamily ? nil
             : NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size)
         let font = named ?? .monospacedSystemFont(ofSize: size, weight: .regular)
-        // Whole-point character width, like RoyalTSX and iTerm2 (Monaco 11: 6.67 becomes 7).
+        // Whole-point character width, like RoyalTSX (Monaco 11: 6.67 becomes 7).
         let width = font.advancement(forGlyph: font.glyph(withName: "W")).width.rounded()
         let descriptor = font.fontDescriptor.addingAttributes([.fixedAdvance: width])
         return NSFont(descriptor: descriptor, size: size) ?? font

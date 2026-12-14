@@ -43,12 +43,6 @@ public enum SSMMode: String, Codable, CaseIterable, Sendable {
     case shell
 }
 
-/// Where terminal sessions open.
-public enum TerminalApp: String, Codable, CaseIterable, Sendable {
-    case iterm2
-    case builtin
-}
-
 public enum TunnelMode: String, Codable, CaseIterable, Sendable {
     case sshLocal = "ssh-local"
     case sshRemote = "ssh-remote"
@@ -97,19 +91,32 @@ public struct Settings: Codable, Hashable, Sendable {
     /// Id of a `Credential` in the document.
     public var credential: String?
     public var transport: Transport?
-    public var terminal: TerminalApp?
 
     public init(aws: AWSSettings? = nil, user: String? = nil, port: Int? = nil,
-                credential: String? = nil, transport: Transport? = nil, terminal: TerminalApp? = nil) {
+                credential: String? = nil, transport: Transport? = nil) {
         self.aws = aws
         self.user = user
         self.port = port
         self.credential = credential
         self.transport = transport
-        self.terminal = terminal
     }
 
     public var isEmpty: Bool { self == Settings() }
+
+    /// `aws.profile` and `aws.region` for editing: `aws` goes away when both are empty.
+    public var awsProfile: String? {
+        get { aws?.profile }
+        set { if newValue != aws?.profile { setAWS(AWSSettings(profile: newValue, region: aws?.region)) } }
+    }
+
+    public var awsRegion: String? {
+        get { aws?.region }
+        set { if newValue != aws?.region { setAWS(AWSSettings(profile: aws?.profile, region: newValue)) } }
+    }
+
+    private mutating func setAWS(_ new: AWSSettings) {
+        aws = new == AWSSettings() ? nil : new
+    }
 
     /// Returns these settings with every `nil` field filled from `base`.
     public func merged(over base: Settings) -> Settings {
@@ -118,8 +125,7 @@ public struct Settings: Codable, Hashable, Sendable {
             user: user ?? base.user,
             port: port ?? base.port,
             credential: credential ?? base.credential,
-            transport: transport ?? base.transport,
-            terminal: terminal ?? base.terminal
+            transport: transport ?? base.transport
         )
     }
 }

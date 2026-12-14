@@ -64,6 +64,8 @@ struct ItemEditorView: View {
     let ref: NodeRef
     let original: Item
     let isNew: Bool
+    /// The item as the form first showed it.
+    private let start: Item
     @State private var item: Item
     @State private var pasteMessage: String?
 
@@ -79,6 +81,7 @@ struct ItemEditorView: View {
             start.tunnel?.remoteHost = nil
             start.tunnel?.remotePort = nil
         }
+        self.start = start
         _item = State(initialValue: start)
     }
 
@@ -131,17 +134,8 @@ struct ItemEditorView: View {
                 }
 
                 Section("AWS") {
-                    TextField("Profile", text: awsBinding(\.profile), prompt: prompt(inherited.aws?.profile, fallback: "default"))
-                    TextField("Region", text: awsBinding(\.region), prompt: prompt(inherited.aws?.region, fallback: "from profile"))
-                }
-
-                if item.type == .ssh || item.type == .folder {
-                    Section("Terminal") {
-                        Picker("Open in", selection: $item.settings.terminal) {
-                            Text(inheritLabel(inherited.terminal.map(terminalName))).tag(TerminalApp?.none)
-                            ForEach(TerminalApp.allCases, id: \.self) { Text(terminalName($0)).tag(Optional($0)) }
-                        }
-                    }
+                    TextField("Profile", text: $item.settings.awsProfile.orEmpty, prompt: prompt(inherited.aws?.profile, fallback: "default"))
+                    TextField("Region", text: $item.settings.awsRegion.orEmpty, prompt: prompt(inherited.aws?.region, fallback: "from profile"))
                 }
 
                 if item.type == .rdp {
@@ -166,7 +160,7 @@ struct ItemEditorView: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(isNew ? "Create" : "Save") {
-                    model.commit(item, ref: ref, isNew: isNew)
+                    if isNew || item != start { model.commit(item, ref: ref, isNew: isNew) }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -174,7 +168,7 @@ struct ItemEditorView: View {
             }
             .padding()
         }
-        .frame(width: 780, height: 700)
+        .resizableWindow("itemEditor", min: CGSize(width: 780, height: 560), first: CGSize(width: 840, height: 740))
     }
 
     private var transportChoice: Binding<TransportChoice> {
@@ -379,17 +373,6 @@ struct ItemEditorView: View {
         )
     }
 
-    private func awsBinding(_ keyPath: WritableKeyPath<AWSSettings, String?>) -> Binding<String> {
-        Binding<String>(
-            get: { item.settings.aws?[keyPath: keyPath] ?? "" },
-            set: { text in
-                var aws = item.settings.aws ?? AWSSettings()
-                aws[keyPath: keyPath] = text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : text
-                item.settings.aws = (aws.profile == nil && aws.region == nil) ? nil : aws
-            }
-        )
-    }
-
     private var validationError: String? {
         if item.name.trimmingCharacters(in: .whitespaces).isEmpty { return "Name is required" }
         guard item.type.isConnection else { return nil }
@@ -427,10 +410,6 @@ struct ItemEditorView: View {
     private func inheritLabel(_ value: String?) -> String {
         value.map { "Inherit (\($0))" } ?? "Inherit"
     }
-
-    private func terminalName(_ app: TerminalApp) -> String {
-        app == .iterm2 ? "iTerm2" : "Built-in terminal"
-    }
 }
 
 // MARK: - Document editor
@@ -453,20 +432,11 @@ struct DocumentEditorView: View {
                 }
                 Section("Defaults for every connection") {
                     TextField("User", text: $settings.user.orEmpty)
-                    TextField("AWS profile", text: Binding(
-                        get: { settings.aws?.profile ?? "" },
-                        set: { settings.aws = AWSSettings(profile: $0.isEmpty ? nil : $0, region: settings.aws?.region) }))
-                    TextField("AWS region", text: Binding(
-                        get: { settings.aws?.region ?? "" },
-                        set: { settings.aws = AWSSettings(profile: settings.aws?.profile, region: $0.isEmpty ? nil : $0) }))
+                    TextField("AWS profile", text: $settings.awsProfile.orEmpty)
+                    TextField("AWS region", text: $settings.awsRegion.orEmpty)
                     Picker("Credential", selection: $settings.credential) {
                         Text("None").tag(String?.none)
                         ForEach(model.document(id: documentID)?.document.credentials ?? []) { Text($0.name).tag(Optional($0.id)) }
-                    }
-                    Picker("Terminal", selection: $settings.terminal) {
-                        Text("App default").tag(TerminalApp?.none)
-                        Text("iTerm2").tag(Optional(TerminalApp.iterm2))
-                        Text("Built-in terminal").tag(Optional(TerminalApp.builtin))
                     }
                 }
             }
@@ -486,173 +456,12 @@ struct DocumentEditorView: View {
             }
             .padding()
         }
-        .frame(width: 520, height: 460)
+        .resizableWindow("documentEditor", min: CGSize(width: 520, height: 440), first: CGSize(width: 600, height: 480))
         .onAppear {
             if let doc = model.document(id: documentID)?.document {
                 name = doc.name
                 settings = doc.settings
             }
         }
-    }
-}
-
-// MARK: - Credentials
-
-struct CredentialsEditorView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    let documentID: String
-    @State private var selection: String?
-    @State private var draft = Credential(name: "")
-    @State private var password = ""
-    @State private var passphrase = ""
-    @State private var hasStoredPassword = false
-    @State private var hasStoredPassphrase = false
-
-    private var credentials: [Credential] { model.document(id: documentID)?.document.credentials ?? [] }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HSplitView {
-                List(selection: $selection) {
-                    ForEach(credentials) { cred in
-                        Label(cred.name, systemImage: cred.hasKey ? "key" : "lock")
-                            .tag(Optional(cred.id))
-                    }
-                }
-                .frame(minWidth: 180, maxWidth: 220)
-
-                Form {
-                    Section {
-                        TextField("Name", text: $draft.name)
-                        TextField("Username", text: $draft.username.orEmpty)
-                    }
-                    Section("Password") {
-                        SecureField("Password", text: $password,
-                                    prompt: Text(hasStoredPassword ? "stored in Keychain (type to replace)" : "optional"))
-                        if hasStoredPassword {
-                            Button("Remove stored password", role: .destructive) { removePassword() }
-                        }
-                    }
-                    Section("Private key") {
-                        HStack {
-                            TextField("Key file", text: $draft.keyPath.orEmpty, prompt: Text("optional, e.g. ~/.ssh/id_ed25519"))
-                            Button("Choose…") { chooseKey() }
-                        }
-                        SecureField("Passphrase", text: $passphrase,
-                                    prompt: Text(hasStoredPassphrase ? "stored in Keychain (type to replace)" : "optional"))
-                            .disabled(!draft.hasKey)
-                        if hasStoredPassphrase {
-                            Button("Remove stored passphrase", role: .destructive) { removePassphrase() }
-                        }
-                    }
-                    Text("Use a password, a private key, or both: SSH tries the key first and then the password, so servers that require both also work. Secrets are stored in your macOS Keychain, never in the document file.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .formStyle(.grouped)
-                .frame(minWidth: 380)
-            }
-            HStack {
-                Button("New") { startNew() }
-                Button("Delete", role: .destructive) { deleteSelected() }
-                    .disabled(selection == nil)
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save Credential") { saveDraft() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(draft.name.isEmpty)
-            }
-            .padding()
-        }
-        .frame(width: 700, height: 520)
-        .onChange(of: selection) { _, id in load(id) }
-        .onAppear { selection = credentials.first?.id; load(selection) }
-    }
-
-    private func load(_ id: String?) {
-        password = ""
-        passphrase = ""
-        if let id, let cred = credentials.first(where: { $0.id == id }) {
-            draft = cred
-            hasStoredPassword = cred.secretRef.map(Keychain.exists(account:)) ?? false
-            hasStoredPassphrase = cred.passphraseRef.map(Keychain.exists(account:)) ?? false
-        } else {
-            startNew()
-        }
-    }
-
-    private func startNew() {
-        selection = nil
-        draft = Credential(name: "")
-        password = ""
-        passphrase = ""
-        hasStoredPassword = false
-        hasStoredPassphrase = false
-    }
-
-    private func saveDraft() {
-        var cred = draft
-        do {
-            if !password.isEmpty {
-                // Never reuse the passphrase's Keychain item: migrated key credentials
-                // keep their passphrase under the old "cred-<id>" name.
-                var ref = cred.secretRef ?? "cred-\(cred.id)-password"
-                if ref == cred.passphraseRef { ref = "cred-\(cred.id)-password" }
-                try Keychain.save(password, account: ref)
-                cred.secretRef = ref
-            }
-            if !passphrase.isEmpty, cred.hasKey {
-                var ref = cred.passphraseRef ?? "cred-\(cred.id)-passphrase"
-                if ref == cred.secretRef { ref = "cred-\(cred.id)-passphrase" }
-                try Keychain.save(passphrase, account: ref)
-                cred.passphraseRef = ref
-            }
-        } catch {
-            model.alertMessage = "Could not save to the Keychain: \(error.localizedDescription)"
-            return
-        }
-        store(cred)
-        selection = cred.id
-        load(cred.id)
-    }
-
-    private func store(_ cred: Credential, removedSecrets: [String] = []) {
-        model.mutate(documentID, removedSecrets: removedSecrets) { doc in
-            if let index = doc.credentials.firstIndex(where: { $0.id == cred.id }) {
-                doc.credentials[index] = cred
-            } else {
-                doc.credentials.append(cred)
-            }
-        }
-    }
-
-    private func removePassword() {
-        guard let ref = draft.secretRef else { return }
-        draft.secretRef = nil
-        hasStoredPassword = false
-        if credentials.contains(where: { $0.id == draft.id }) { store(draft, removedSecrets: [ref]) }
-    }
-
-    private func removePassphrase() {
-        guard let ref = draft.passphraseRef else { return }
-        draft.passphraseRef = nil
-        hasStoredPassphrase = false
-        if credentials.contains(where: { $0.id == draft.id }) { store(draft, removedSecrets: [ref]) }
-    }
-
-    private func deleteSelected() {
-        guard let id = selection, let cred = credentials.first(where: { $0.id == id }) else { return }
-        model.mutate(documentID, removedSecrets: [cred.secretRef, cred.passphraseRef].compactMap { $0 }) { $0.credentials.removeAll { $0.id == id } }
-        startNew()
-    }
-
-    private func chooseKey() {
-        let panel = NSOpenPanel()
-        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
-        panel.showsHiddenFiles = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        draft.keyPath = url.path.hasPrefix(home) ? "~" + url.path.dropFirst(home.count) : url.path
     }
 }

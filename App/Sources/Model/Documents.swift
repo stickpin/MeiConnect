@@ -8,8 +8,10 @@ import MeiConnectCore
 struct OpenDocument: Identifiable, Hashable {
     var url: URL
     var document: MeiDocument
-    /// Has changes that are not in the file yet.
-    var isEdited = false
+    /// The document as it is in the file; nil before the first save.
+    var saved: MeiDocument?
+    /// Has changes that are not in the file yet. Undoing them by hand clears it again.
+    var isEdited: Bool { document != saved }
     /// Set when the file is encrypted.
     var key: DocumentKey?
     /// The file as last read or written, to notice when something else changed it.
@@ -89,7 +91,8 @@ extension AppModel {
             if EncryptedFile.isEncrypted(data) {
                 closedDocuments.append(ClosedDocument(url: url, reason: .locked))
             } else {
-                try show(OpenDocument(url: url, document: MeiDocument.decode(data), fileHash: Self.hash(data)))
+                let document = try MeiDocument.decode(data)
+                try show(OpenDocument(url: url, document: document, saved: document, fileHash: Self.hash(data)))
             }
         } catch {
             closedDocuments.append(ClosedDocument(url: url, reason: .unreadable(Self.message(for: error))))
@@ -206,11 +209,13 @@ extension AppModel {
     /// - Parameter removedSecrets: Keychain items the document no longer needs after the change.
     func mutate(_ documentID: String, removedSecrets: [String] = [], _ change: (inout MeiDocument) -> Void) {
         guard let index = documents.firstIndex(where: { $0.id == documentID }) else { return }
-        let before = documents[index].document
         change(&documents[index].document)
         documents[index].removedSecrets += removedSecrets
-        if documents[index].document != before { documents[index].isEdited = true }
-        if autoSave, documents[index].isEdited { save(documentID) }
+        if !documents[index].isEdited {
+            deleteRemovedSecrets(at: index)
+        } else if autoSave {
+            save(documentID)
+        }
     }
 
     @discardableResult
@@ -232,15 +237,20 @@ extension AppModel {
             if let key = open.key { data = try EncryptedFile.seal(data, with: key) }
             try data.write(to: open.url, options: .atomic)
             documents[index].fileHash = Self.hash(data)
-            documents[index].isEdited = false
-            documents[index].removedSecrets = []
-            open.removedSecrets.forEach(Keychain.delete(account:))
+            documents[index].saved = open.document
+            deleteRemovedSecrets(at: index)
             return true
         } catch {
-            documents[index].isEdited = true
             alertMessage = "Could not save \(open.url.lastPathComponent): \(error.localizedDescription)"
             return false
         }
+    }
+
+    /// Deletes the Keychain items of removed passwords, except those in use again since.
+    private func deleteRemovedSecrets(at index: Int) {
+        let used = Set(documents[index].document.credentials.flatMap { [$0.secretRef, $0.passphraseRef] })
+        documents[index].removedSecrets.filter { !used.contains($0) }.forEach(Keychain.delete(account:))
+        documents[index].removedSecrets = []
     }
 
     private func askAboutChangedFile(_ open: OpenDocument) -> NSApplication.ModalResponse {
@@ -307,7 +317,7 @@ extension AppModel {
 
     private func finishUnlock(_ closed: ClosedDocument, data: Data, key: DocumentKey) throws {
         let document = try MeiDocument.decode(EncryptedFile.open(data, with: key))
-        try show(OpenDocument(url: closed.url, document: document, key: key, fileHash: Self.hash(data)))
+        try show(OpenDocument(url: closed.url, document: document, saved: document, key: key, fileHash: Self.hash(data)))
         closedDocuments.removeAll { $0.id == closed.id }
     }
 

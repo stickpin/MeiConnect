@@ -51,7 +51,16 @@ enum Keychain {
     }
 
     static func exists(account: String) -> Bool {
-        (try? read(account: account)) != nil
+        // Only looks for the item: reading its secret could make macOS ask for permission.
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        return SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess
     }
 
     static func delete(account: String) {

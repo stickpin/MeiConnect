@@ -233,8 +233,6 @@ struct TerminalHost: NSViewRepresentable {
 }
 
 struct EmptyStateView: View {
-    @Environment(AppModel.self) private var model
-
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: "point.3.connected.trianglepath.dotted")
@@ -243,13 +241,6 @@ struct EmptyStateView: View {
             Text("No open sessions").font(.title3.weight(.semibold))
             Text("Double-click a connection, or select it and press ⌘↩.")
                 .foregroundStyle(.secondary)
-            if model.sessions.defaultTerminal == .iterm2 {
-                Text(SessionStore.isITerm2Installed
-                     ? "SSH sessions open in iTerm2. RDP and SFTP open here."
-                     : "iTerm2 is not installed, so SSH sessions open in a tab here.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

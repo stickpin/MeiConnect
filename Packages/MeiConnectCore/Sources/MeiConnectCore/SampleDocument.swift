@@ -21,7 +21,7 @@ extension MeiDocument {
                 user: "admin", transport: Transport(kind: .sshJump, jumpHost: "admin@bastion.example.com"))),
             Item(type: .rdp, name: "dc01", host: "10.0.0.10")
         ])
-        return MeiDocument(name: "My connections", settings: Settings(credential: key.id, terminal: .iterm2),
+        return MeiDocument(name: "My connections", settings: Settings(credential: key.id),
                            items: [aws, office], credentials: [key])
     }
 }

@@ -45,10 +45,6 @@ struct InspectorView: View {
                     inherited: own.credential == nil && effective.credential != nil)
                 row("AWS profile", effective.aws?.profile, inherited: own.aws?.profile == nil && effective.aws?.profile != nil)
                 row("AWS region", effective.aws?.region, inherited: own.aws?.region == nil && effective.aws?.region != nil)
-                if item.type == .ssh {
-                    row("Terminal", (effective.terminal ?? model.sessions.defaultTerminal) == .iterm2 ? "iTerm2" : "Built-in",
-                        inherited: own.terminal == nil)
-                }
             }
             if item.type == .ssh || item.type == .tunnel, case let forwards = item.effectiveForwards, !forwards.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {

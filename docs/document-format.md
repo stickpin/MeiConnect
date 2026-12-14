@@ -26,7 +26,7 @@ A document is UTF-8 JSON. Passwords are never stored in it; they stay in the mac
 
 - `type`: `folder`, `ssh`, `rdp`, `sftp`, `tunnel`.
 - `settings` (on the document, folders and connections): `aws`, `user`, `port`, `credential`,
-  `transport` (`kind`: `direct`, `ssh-jump`, `ssm`), `terminal` (`iterm2`, `builtin`).
+  `transport` (`kind`: `direct`, `ssh-jump`, `ssm`).
   A field that is missing is inherited from the nearest folder above, then the document.
 - `secretRef` names a generic password in the login Keychain (service `app.meiconnect.secrets`).
 - `rdp` (on RDP connections): `clipboard` (true or false; missing follows the app's setting) and

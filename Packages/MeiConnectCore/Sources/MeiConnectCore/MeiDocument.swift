@@ -148,10 +148,12 @@ public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// Moves the item with `id` into the folder `folderID` (nil = top level).
+    /// An item that is already there keeps its place.
     @discardableResult
     public mutating func move(id: String, into folderID: String?) -> Bool {
         if let folderID, let path = path(to: folderID), path.contains(where: { $0.id == id }) { return false }
-        guard let item = remove(id: id) else { return false }
+        guard let current = path(to: id), current.dropLast().last?.id != folderID,
+              let item = remove(id: id) else { return false }
         if insert(item, into: folderID) { return true }
         items.append(item)
         return false
