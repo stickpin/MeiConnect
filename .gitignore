@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+build/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+Packages/*/.swiftpm/
+App/Info.plist
+App/MeiConnect.entitlements

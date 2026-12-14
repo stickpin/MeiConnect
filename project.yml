@@ -1,0 +1,88 @@
+name: MeiConnect
+options:
+  bundleIdPrefix: app.meiconnect
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+packages:
+  MeiConnectCore:
+    path: Packages/MeiConnectCore
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    minorVersion: 1.21.0
+targets:
+  MeiConnect:
+    type: application
+    platform: macOS
+    sources:
+      - App/Sources
+      - App/Resources
+      - path: build/deps/freerdp/licenses
+        type: folder
+        buildPhase: resources
+    postBuildScripts:
+      - name: Add SwiftTerm's license
+        script: cp "$SRCROOT/App/Licenses/SwiftTerm.txt" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/licenses/SwiftTerm.txt"
+        basedOnDependencyAnalysis: false
+      - name: Add the Session Manager plugin
+        # Made by scripts/build-session-manager-plugin.sh. It keeps Amazon's signature.
+        script: |
+          set -e
+          PLUGIN="$SRCROOT/build/deps/session-manager-plugin"
+          mkdir -p "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+          cp -f "$PLUGIN/session-manager-plugin" "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers/"
+          cp -f "$PLUGIN/licenses/"*.txt "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/licenses/"
+        basedOnDependencyAnalysis: false
+    dependencies:
+      - package: MeiConnectCore
+      - package: SwiftTerm
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleName: MeiConnect
+        CFBundleDisplayName: MeiConnect
+        CFBundleShortVersionString: "1.1"
+        CFBundleVersion: "2"
+        LSMinimumSystemVersion: "14.0"
+        NSHumanReadableCopyright: "Copyright © 2026 Jacob Berelman.\nAll rights reserved."
+        LSApplicationCategoryType: public.app-category.developer-tools
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: MeiConnect Document
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes: [app.meiconnect.document]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: app.meiconnect.document
+            UTTypeDescription: MeiConnect Document
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification:
+              public.filename-extension: [meiconnect]
+          - UTTypeIdentifier: app.meiconnect.item
+            UTTypeDescription: MeiConnect Item
+            UTTypeConformsTo: [public.data]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.meiconnect.MeiConnect
+        PRODUCT_NAME: MeiConnect
+        SWIFT_VERSION: "5.0"
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # FreeRDP for RDP sessions, built by scripts/build-freerdp.sh.
+        SWIFT_OBJC_BRIDGING_HEADER: App/Sources/RDP/MeiConnect-Bridging-Header.h
+        HEADER_SEARCH_PATHS: [$(inherited), $(SRCROOT)/build/deps/freerdp/include/freerdp3, $(SRCROOT)/build/deps/freerdp/include/winpr3]
+        LIBRARY_SEARCH_PATHS: [$(inherited), $(SRCROOT)/build/deps/freerdp/lib]
+        OTHER_LDFLAGS: [$(inherited), -lMeiFreeRDP, -lz, -framework, Carbon, -framework, CoreAudio, -framework, AudioToolbox, -framework, AVFoundation, -framework, IOKit, -framework, VideoToolbox, -framework, CoreMedia, -framework, CoreVideo]
+schemes:
+  MeiConnect:
+    build:
+      targets:
+        MeiConnect: all
+    run:
+      config: Debug
+    archive:
+      config: Release
