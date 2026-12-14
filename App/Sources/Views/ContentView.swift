@@ -9,7 +9,7 @@ struct ContentView: View {
     @State private var isOverPanel = false
     @AppStorage(PanelDelay.key) private var panelDelay = PanelDelay.short
 
-    private let sidebarWidth: CGFloat = 290
+    private let sidebarWidth: CGFloat = 340
 
     var body: some View {
         @Bindable var model = model

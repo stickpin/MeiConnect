@@ -278,6 +278,7 @@ private struct ListDrag: NSViewRepresentable {
     final class Zone: NSView, NSDraggingSource {
         var owner: ListDrag?
         private weak var table: NSTableView?
+        private weak var watchedClip: NSView?
         private var monitor: Any?
         private var dragged: NodeRef?
         private var target: DropPlace?
@@ -293,6 +294,35 @@ private struct ListDrag: NSViewRepresentable {
             frame = table.bounds
             autoresizingMask = [.width, .height]
             selectOnlyOneRow()
+            keepScrollerSpace()
+            if let clip = table.enclosingScrollView?.contentView, clip !== watchedClip {
+                watchedClip = clip
+                clip.postsFrameChangedNotifications = true
+                NotificationCenter.default.removeObserver(self)
+                NotificationCenter.default.addObserver(self, selector: #selector(sizeChanged),
+                                                       name: NSView.frameDidChangeNotification, object: clip)
+            }
+        }
+
+        /// The list gets longer or shorter.
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            sizeChanged()
+        }
+
+        /// Not while SwiftUI is laying out the list.
+        @objc private func sizeChanged() {
+            DispatchQueue.main.async { [weak self] in self?.keepScrollerSpace() }
+        }
+
+        /// A scroll bar that takes up space, as with a mouse, always keeps that space, so that the rows
+        /// stay where they are. It is only visible when there is something to scroll.
+        private func keepScrollerSpace() {
+            guard let table, let scroll = table.enclosingScrollView, let bar = scroll.verticalScroller else { return }
+            guard scroll.scrollerStyle == .legacy else { return }
+            if scroll.autohidesScrollers { scroll.autohidesScrollers = false }
+            if bar.controlSize != .small { bar.controlSize = .small }
+            bar.alphaValue = table.frame.height > scroll.contentView.bounds.height + 0.5 ? 1 : 0
         }
 
         /// The rows draw their selection themselves. The table's own highlight would come on top,
