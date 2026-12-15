@@ -17,7 +17,10 @@ struct LoginDraft: Equatable {
     var passphrase = ""
     var hasPassword: Bool
     var hasPassphrase: Bool
-    /// Set by Remove. A password that is only missing on this Mac keeps its name in the document.
+    /// Where the stored ones are, to show them.
+    var passwordRef: String?
+    var passphraseRef: String?
+    /// Set when the field is emptied. A password that is only missing on this Mac keeps its name in the document.
     var removesPassword = false
     var removesPassphrase = false
     /// A user name beside a credential, or beside what the folder provides.
@@ -39,6 +42,8 @@ struct LoginDraft: Equatable {
         keyPath = login?.keyPath ?? ""
         hasPassword = hasSecret(login?.secretRef)
         hasPassphrase = hasSecret(login?.passphraseRef)
+        passwordRef = login?.secretRef
+        passphraseRef = login?.passphraseRef
         otherUser = isOwn ? "" : user
     }
 
@@ -86,7 +91,7 @@ struct LoginSection: View {
     /// What the inherited login is called, if there is one.
     let inheritedLogin: String?
     let portPrompt: Text
-    let storedText: String
+    let readSecret: (String?) -> String?
     /// RDP needs a key only for a jump host.
     let showsKey: Bool
 
@@ -105,7 +110,8 @@ struct LoginSection: View {
             if draft.choice == .own {
                 TextField("User name", text: $draft.username,
                           prompt: Text(inherited.user.map { "\($0) (inherited)" } ?? (type == .rdp ? "user or DOMAIN\\user" : "")))
-                secret("Password", $draft.password, draft.hasPassword, $draft.removesPassword, empty: type == .folder ? "optional" : "asks when empty")
+                SecretField(label: "Password", typed: $draft.password, removes: $draft.removesPassword, isStored: draft.hasPassword,
+                            prompt: type == .folder ? "optional" : "asks when empty") { readSecret(draft.passwordRef) }
                 if showsKey {
                     HStack {
                         TextField("Key file", text: $draft.keyPath, prompt: Text("optional, such as ~/.ssh/id_ed25519"))
@@ -115,7 +121,8 @@ struct LoginSection: View {
                         if !FileManager.default.fileExists(atPath: (key as NSString).expandingTildeInPath) {
                             Label("This file does not exist.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                         }
-                        secret("Passphrase", $draft.passphrase, draft.hasPassphrase, $draft.removesPassphrase, empty: "optional")
+                        SecretField(label: "Passphrase", typed: $draft.passphrase, removes: $draft.removesPassphrase, isStored: draft.hasPassphrase,
+                                    prompt: "optional") { readSecret(draft.passphraseRef) }
                     }
                 }
             } else if !draft.otherUser.isEmpty {
@@ -142,13 +149,73 @@ struct LoginSection: View {
             draft.choice = new
         })
     }
+}
 
-    private func secret(_ label: String, _ text: Binding<String>, _ exists: Bool, _ removes: Binding<Bool>, empty: String) -> some View {
-        let isStored = exists && !removes.wrappedValue
-        return HStack {
-            SecureField(label, text: text, prompt: Text(isStored ? storedText : empty))
-            if isStored { Button("Remove") { removes.wrappedValue = true } }
+/// A password field. A stored password shows as a fixed number of dots, whatever its length, and the
+/// eye shows it in clear text. Typing replaces it, and an empty field removes it when saved.
+struct SecretField: View {
+    let label: String
+    /// What was typed; empty while the stored password stays.
+    @Binding var typed: String
+    /// Set when the field is emptied.
+    @Binding var removes: Bool
+    let isStored: Bool
+    let prompt: String
+    /// Reads the stored password, only when it is shown.
+    let read: () -> String?
+    @State private var isShown = false
+    @State private var stored: String?
+
+    /// Never saved: it only stands for the stored password.
+    private static let dots = String(repeating: "•", count: 10)
+    private var keepsStored: Bool { isStored && !removes && typed.isEmpty }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if isShown {
+                TextField(label, text: shownText, prompt: Text(keepsStored && stored == nil ? "can't be read" : prompt))
+            } else {
+                SecureField(label, text: hiddenText, prompt: Text(prompt))
+            }
+            Button {
+                if !isShown, keepsStored { stored = read() }
+                isShown.toggle()
+            } label: {
+                Image(systemName: isShown ? "eye.slash" : "eye").frame(width: 18)
+            }
+            .buttonStyle(.borderless)
+            .help(isShown ? "Hide the \(label.lowercased())" : "Show the \(label.lowercased())")
         }
+    }
+
+    private var hiddenText: Binding<String> {
+        Binding(get: { keepsStored ? Self.dots : typed }, set: { new in
+            guard keepsStored else { return change(to: new) }
+            Self.typedOverDots(new).map(change)
+        })
+    }
+
+    private var shownText: Binding<String> {
+        Binding(get: { keepsStored ? stored ?? "" : typed }, set: { new in
+            if let stored, !stored.isEmpty, new == stored {
+                typed = ""
+                removes = false
+            } else {
+                change(to: new)
+            }
+        })
+    }
+
+    /// What was typed when the field showed the dots: after them, some of them deleted, or all of them
+    /// replaced. Nil when it still shows them.
+    static func typedOverDots(_ new: String) -> String? {
+        if new == dots { return nil }
+        return new.hasPrefix(dots) ? String(new.dropFirst(dots.count)) : dots.hasPrefix(new) ? "" : new
+    }
+
+    private func change(to new: String) {
+        typed = new
+        removes = isStored && new.isEmpty
     }
 }
 

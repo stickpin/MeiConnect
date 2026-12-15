@@ -159,7 +159,7 @@ struct ItemEditorView: View {
                 LoginSection(draft: login, port: $item.settings.port, type: item.type, credentials: document?.credentials ?? [],
                              inherited: inherited, inheritedLogin: inheritedLogin,
                              portPrompt: prompt(inherited.port.map(String.init), fallback: String(item.type.defaultPort)),
-                             storedText: document?.storedText ?? "",
+                             readSecret: { document?.readSecret($0) },
                              showsKey: item.type != .rdp || effectiveTransport?.kind == .sshJump || !login.wrappedValue.keyPath.isEmpty)
 
                 // A folder's values are for the connections in it.

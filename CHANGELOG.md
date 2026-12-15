@@ -2,6 +2,11 @@
 
 Each section is also the release note that the app shows for an update.
 
+## 1.2.1
+
+- A stored password shows as dots, and the eye next to it shows it in clear text. This works for logins in connections and folders, credentials and AWS secret keys.
+- Typing replaces a stored password, and emptying the field removes it when you save. The Remove buttons are gone.
+
 ## 1.2
 
 - The connections list is rebuilt on macOS's own outline list: right-click works on every row and always on the row under the pointer, and dragging follows the usual macOS rules.

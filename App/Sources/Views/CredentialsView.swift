@@ -23,6 +23,9 @@ struct CredentialsEditorView: View {
     @State private var passphrase = ""
     @State private var hasStoredPassword = false
     @State private var hasStoredPassphrase = false
+    /// Set when a stored password's field is emptied; it is removed on Save.
+    @State private var removesPassword = false
+    @State private var removesPassphrase = false
     @FocusState private var nameFocused: Bool
 
     private var document: MeiDocument? { model.document(id: documentID)?.document }
@@ -33,14 +36,14 @@ struct CredentialsEditorView: View {
     private var savedAWS: AWSKey? { awsKeys.first { $0.id == awsDraft?.id } }
 
     private var hasChanges: Bool {
-        if let awsDraft { return !password.isEmpty || awsDraft != (savedAWS ?? AWSKey(id: awsDraft.id, name: "")) }
+        if let awsDraft { return !password.isEmpty || removesPassword || awsDraft != (savedAWS ?? AWSKey(id: awsDraft.id, name: "")) }
         guard let draft else { return false }
-        return !password.isEmpty || !passphrase.isEmpty || draft != (saved ?? Credential(id: draft.id, name: ""))
+        return !password.isEmpty || !passphrase.isEmpty || removesPassword || removesPassphrase || draft != (saved ?? Credential(id: draft.id, name: ""))
     }
 
     private var canSave: Bool {
         if let awsDraft {
-            guard !awsDraft.accessKeyID.isEmpty, !password.isEmpty || awsDraft.secretRef != nil else { return false }
+            guard !awsDraft.accessKeyID.isEmpty, !password.isEmpty || awsDraft.secretRef != nil && !removesPassword else { return false }
         }
         return hasChanges && !((draft?.name ?? awsDraft?.name)?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
     }
@@ -170,12 +173,8 @@ struct CredentialsEditorView: View {
                 }
                 Section("Credentials") {
                     TextField("User name", text: field(\.username).orEmpty, prompt: Text("user or DOMAIN\\user"))
-                    HStack {
-                        SecureField("Password", text: $password, prompt: secretPrompt(hasStoredPassword))
-                        if hasStoredPassword {
-                            Button("Remove") { removePassword() }.help("Remove the stored password")
-                        }
-                    }
+                    SecretField(label: "Password", typed: $password, removes: $removesPassword, isStored: hasStoredPassword,
+                                prompt: "optional") { document?.readSecret(draft?.secretRef) }
                 }
                 Section {
                     HStack {
@@ -185,13 +184,9 @@ struct CredentialsEditorView: View {
                     if keyIsMissing {
                         Label("This file does not exist.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                     }
-                    HStack {
-                        SecureField("Passphrase", text: $passphrase, prompt: secretPrompt(hasStoredPassphrase))
-                            .disabled(draft?.hasKey != true)
-                        if hasStoredPassphrase {
-                            Button("Remove") { removePassphrase() }.help("Remove the stored passphrase")
-                        }
-                    }
+                    SecretField(label: "Passphrase", typed: $passphrase, removes: $removesPassphrase, isStored: hasStoredPassphrase,
+                                prompt: "optional") { document?.readSecret(draft?.passphraseRef) }
+                        .disabled(draft?.hasKey != true)
                 } header: {
                     Text("SSH private key")
                 } footer: {
@@ -225,7 +220,8 @@ struct CredentialsEditorView: View {
             }
             Section {
                 TextField("Access Key ID", text: awsField(\.accessKeyID), prompt: Text("AKIA…"))
-                SecureField("Secret Access Key", text: $password, prompt: Text(hasStoredPassword ? document?.storedText ?? "" : "required"))
+                SecretField(label: "Secret Access Key", typed: $password, removes: $removesPassword, isStored: hasStoredPassword,
+                            prompt: "required") { document?.readSecret(awsDraft?.secretRef) }
                 TextField("Region", text: awsField(\.region).orEmpty, prompt: Text("such as eu-central-1"))
             } header: {
                 Text("AWS access key")
@@ -250,10 +246,6 @@ struct CredentialsEditorView: View {
 
     private func field<T>(_ keyPath: WritableKeyPath<Credential, T>) -> Binding<T> {
         Binding(get: { (draft ?? Credential(name: ""))[keyPath: keyPath] }, set: { draft?[keyPath: keyPath] = $0 })
-    }
-
-    private func secretPrompt(_ isStored: Bool) -> Text {
-        Text(isStored ? document?.storedText ?? "" : "optional")
     }
 
     private var keyIsMissing: Bool {
@@ -283,6 +275,8 @@ struct CredentialsEditorView: View {
         awsDraft = nil
         password = ""
         passphrase = ""
+        removesPassword = false
+        removesPassphrase = false
         hasStoredPassword = document?.hasSecret(cred?.secretRef) ?? false
         hasStoredPassphrase = document?.hasSecret(cred?.passphraseRef) ?? false
     }
@@ -334,6 +328,15 @@ struct CredentialsEditorView: View {
         if awsDraft != nil { return saveAWS() }
         guard var cred = draft else { return false }
         var secrets: [String: String] = [:]
+        var removed: [String] = []
+        if removesPassword, password.isEmpty, let ref = cred.secretRef {
+            removed.append(ref)
+            cred.secretRef = nil
+        }
+        if removesPassphrase, passphrase.isEmpty, let ref = cred.passphraseRef {
+            removed.append(ref)
+            cred.passphraseRef = nil
+        }
         do {
             if !password.isEmpty {
                 // Never reuse the passphrase's Keychain item: migrated key credentials
@@ -349,7 +352,7 @@ struct CredentialsEditorView: View {
                 secrets[ref] = passphrase
                 cred.passphraseRef = ref
             }
-            try store(cred, secrets: secrets)
+            try store(cred, secrets: secrets, removedSecrets: removed)
         } catch {
             return failed(error)
         }
@@ -395,23 +398,6 @@ struct CredentialsEditorView: View {
                 doc.credentials.append(cred)
             }
         }
-    }
-
-    /// Removes only the password, and leaves other edits in the form unsaved.
-    private func removePassword() {
-        guard var cred = saved, let ref = cred.secretRef else { return }
-        cred.secretRef = nil
-        draft?.secretRef = nil
-        hasStoredPassword = false
-        try? store(cred, removedSecrets: [ref])
-    }
-
-    private func removePassphrase() {
-        guard var cred = saved, let ref = cred.passphraseRef else { return }
-        cred.passphraseRef = nil
-        draft?.passphraseRef = nil
-        hasStoredPassphrase = false
-        try? store(cred, removedSecrets: [ref])
     }
 
     private func deleteSelected() {

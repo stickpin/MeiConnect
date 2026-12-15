@@ -157,7 +157,4 @@ extension MeiDocument {
     func hasSecret(_ ref: String?) -> Bool {
         ref.map { secrets[$0] != nil || Keychain.exists(account: $0) } ?? false
     }
-
-    /// Where a stored password is, for the text in a password field.
-    var storedText: String { keepsSecrets ? "stored in this file (type to replace)" : "stored in Keychain (type to replace)" }
 }
