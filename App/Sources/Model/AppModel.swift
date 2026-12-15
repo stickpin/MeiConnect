@@ -145,6 +145,9 @@ final class AppModel {
 
     /// Folders open in the navigation tree. Kept here (and saved) so the tree looks
     /// the same after the auto-hide panel slides away and back, and after a restart.
+    /// How far the connections list is scrolled, so that the auto-hide panel shows the same place again.
+    @ObservationIgnored var listScrollOffset: CGFloat = 0
+
     var expandedFolders: Set<String> {
         didSet { UserDefaults.standard.set(Array(expandedFolders), forKey: Self.expandedFoldersKey) }
     }

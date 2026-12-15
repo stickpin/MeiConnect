@@ -62,6 +62,9 @@ struct ConnectionList: NSViewRepresentable {
     let cell: (_ row: ListRow, _ isSelected: Bool) -> AnyView
     /// The menu of a row, or of the empty space when nil.
     let menu: (ListRow?) -> [NSMenuItem]
+    /// Where the list was scrolled to the last time it was shown.
+    let scrollOffset: CGFloat
+    let onScroll: (CGFloat) -> Void
     let onSelect: (String?) -> Void
     let onExpand: (_ itemID: String, _ isExpanded: Bool) -> Void
     let onOpen: (NodeRef) -> Void
@@ -95,6 +98,8 @@ final class ListController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     private var nodes: [String: Node] = [:]
     /// Changes of the outline view that come from the model, not from the user.
     private var isUpdating = false
+    /// Until the list is back where it was, its scrolling is not reported.
+    private var isRestoring = true
 
     init(_ list: ConnectionList) {
         self.list = list
@@ -132,6 +137,28 @@ final class ListController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
+                                               object: scroll.contentView)
+    }
+
+    @objc private func scrolled() {
+        guard !isRestoring else { return }
+        list.onScroll(scroll.contentView.bounds.origin.y)
+    }
+
+    /// Back to where the list was, once its rows have their size.
+    private func restoreScrolling() {
+        guard isRestoring else { return }
+        DispatchQueue.main.async { [self] in
+            scroll.layoutSubtreeIfNeeded()
+            let clip = scroll.contentView
+            let top = -clip.contentInsets.top
+            let bottom = max(top, outline.frame.height - clip.bounds.height)
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(list.scrollOffset, top), bottom)))
+            scroll.reflectScrolledClipView(clip)
+            isRestoring = false
+        }
     }
 
     // MARK: - Contents
@@ -166,6 +193,7 @@ final class ListController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         }
         refresh()
         scroll.tile()
+        restoreScrolling()
     }
 
     private func expand(_ nodes: [Node]) {

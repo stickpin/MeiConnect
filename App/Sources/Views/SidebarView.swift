@@ -14,7 +14,8 @@ struct SidebarView: View {
                 .padding(.vertical, 8)
 
             ConnectionList(rows: rows, selectedTag: model.selectionTag, allowsDragging: filter.isEmpty,
-                           cell: { AnyView(cell($0, isSelected: $1)) }, menu: menu) { tag in
+                           cell: { AnyView(cell($0, isSelected: $1)) }, menu: menu,
+                           scrollOffset: model.listScrollOffset, onScroll: { model.listScrollOffset = $0 }) { tag in
                 model.selectionTag = tag
             } onExpand: { id, isExpanded in
                 model.setExpanded(id, isExpanded)
