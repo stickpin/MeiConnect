@@ -42,7 +42,15 @@ final class FileTransfer: Identifiable {
     let direction: Direction
     /// Where it goes, as shown: a server folder or a folder on this Mac.
     let destination: String
-    var state: State = .waiting
+    var state: State = .waiting {
+        didSet {
+            if state == .running, started == nil { started = .now }
+            if isFinished, finished == nil { finished = .now }
+        }
+    }
+    /// When copying began and when it ended, for the times in the list.
+    private(set) var started: Date?
+    private(set) var finished: Date?
     /// Bytes in all, once known.
     var total: Int64 = 0
     /// Shared with the copying code, which runs off the main thread.

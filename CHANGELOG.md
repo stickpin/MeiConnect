@@ -2,6 +2,10 @@
 
 Each section is also the release note that the app shows for an update.
 
+## Unreleased
+
+- Files: the transfer list shows when each copy started and finished, to the second, and how long it took.
+
 ## 1.3.3
 
 - Right-click a tab for the same menu as its connection in the panel (Connect, Connect using SFTP, Disconnect, Edit…, and so on), plus Close Tab, Close Other Tabs and Close Tabs to the Right.

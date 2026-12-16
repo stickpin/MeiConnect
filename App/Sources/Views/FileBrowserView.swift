@@ -391,12 +391,31 @@ private struct TransferRow: View {
         switch transfer.state {
         case .waiting: return "Waiting"
         case .running:
-            return transfer.total > 0 ? "\(done) of \(ByteCountFormatter.string(fromByteCount: transfer.total, countStyle: .file))" : done
-        case .done: return "Done, \(done)"
-        case .skipped: return "Skipped"
-        case .cancelled: return "Stopped"
-        case .failed(let message): return message
+            let amount = transfer.total > 0 ? "\(done) of \(ByteCountFormatter.string(fromByteCount: transfer.total, countStyle: .file))" : done
+            return transfer.started.map { "\(amount) · started \(Self.time($0))" } ?? amount
+        case .done: return "Done \(finishedAt), \(done)\(duration)"
+        case .skipped: return "Skipped \(finishedAt)"
+        case .cancelled: return "Stopped \(finishedAt)"
+        case .failed(let message): return "\(message) (\(finishedAt))"
         }
+    }
+
+    private var finishedAt: String { transfer.finished.map(Self.time) ?? "" }
+
+    /// How long it took, when it took a second or more.
+    private var duration: String {
+        guard let start = transfer.started, let end = transfer.finished, end.timeIntervalSince(start) >= 1 else { return "" }
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .abbreviated
+        formatter.allowedUnits = [.hour, .minute, .second]
+        formatter.maximumUnitCount = 2
+        return formatter.string(from: end.timeIntervalSince(start)).map { " in \($0)" } ?? ""
+    }
+
+    /// The time with seconds, as the Mac shows it (12 or 24 hours); with the date when it was not today.
+    private static func time(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .standard)
+                                             : date.formatted(date: .abbreviated, time: .standard)
     }
 
     private var detailColor: Color {
