@@ -47,8 +47,10 @@ struct ContentView: View {
             InspectorView()
                 .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
         }
-        .toolbar { toolbarContent }
-        .background(WindowChrome(showToolbar: model.showToolbar, isEdited: model.documents.contains(where: \.isEdited)))
+        .background(WindowChrome(isEdited: model.documents.contains(where: \.isEdited),
+                                 tabs: AnyView(TabStrip().environment(model)),
+                                 leadingInset: model.navigationMode == .shown ? sidebarWidth + 1 : nil,
+                                 onTitlebarHeight: { model.titlebarHeight = $0 }))
         .sheet(item: $model.editor, onDismiss: model.askForNextUnlock) { request in
             EditorSheet(request: request)
                 .environment(model)
@@ -90,28 +92,6 @@ struct ContentView: View {
         }
     }
 
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button { model.connect(model.selection) } label: {
-                Label("Connect", systemImage: "play.fill")
-            }
-            .disabled(model.selectedItem == nil)
-            .help("Connect (⌘↩)")
-
-            Menu {
-                NewItemMenu(ref: nil)
-            } label: {
-                Label("New", systemImage: "plus")
-            }
-            .help("New connection or folder")
-
-            Button { model.showInspector.toggle() } label: {
-                Label("Properties", systemImage: "sidebar.right")
-            }
-            .help("Show properties (⌥⌘P)")
-        }
-    }
 }
 
 /// Reports clicks in the same window beside the view it is the background of. They still do what they always do.

@@ -111,6 +111,8 @@ final class AppModel {
     var editor: EditorRequest?
     var alertMessage: String?
     var showInspector = false
+    /// Height of the window's title bar row, where the tabs are; 0 in full screen.
+    var titlebarHeight: CGFloat = 28
     var showToolbar: Bool = UserDefaults.standard.object(forKey: "showToolbar") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showToolbar, forKey: "showToolbar") }
     }

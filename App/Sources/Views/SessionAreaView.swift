@@ -9,10 +9,11 @@ struct SessionAreaView: View {
     var body: some View {
         let sessions = model.sessions
         VStack(spacing: 0) {
-            if !sessions.tabs.isEmpty {
+            // Usually the tabs are in the title bar (see WindowChrome); in full screen there is none.
+            if model.titlebarHeight == 0 {
                 TabStrip()
-                Divider()
             }
+            Divider()
             ZStack {
                 if sessions.tabs.isEmpty {
                     EmptyStateView()
@@ -149,8 +150,10 @@ struct TunnelSessionView: View {
     }
 }
 
+/// The top row of the window: the tabs, the Files button and the toolbar buttons, in the title bar.
 struct TabStrip: View {
     @Environment(AppModel.self) private var model
+    @State private var tabsWidth: CGFloat = 0
 
     var body: some View {
         let sessions = model.sessions
@@ -164,7 +167,16 @@ struct TabStrip: View {
                         Divider()
                     }
                 }
+                .frame(maxHeight: .infinity)
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: TabsWidthKey.self, value: proxy.size.width)
+                })
             }
+            // Only as wide as the tabs, so that the rest of the row moves the window.
+            .frame(maxWidth: tabsWidth > 0 ? tabsWidth : nil)
+            .onPreferenceChange(TabsWidthKey.self) { tabsWidth = $0 }
+            WindowDragArea()
+                .frame(minWidth: 24, maxWidth: .infinity, maxHeight: .infinity)
             if let tab = model.filesTerminalTab {
                 Button { model.connectUsingSFTP(itemID: tab.itemID) } label: {
                     Label("Files", systemImage: "folder")
@@ -175,9 +187,52 @@ struct TabStrip: View {
                 .padding(.horizontal, 10)
                 .help("Open this server's files in a tab (⇧⌘F)")
             }
+            if model.showToolbar {
+                ToolbarButtons()
+            }
         }
-        .frame(height: 26)
+        .frame(height: max(26, model.titlebarHeight))
+        .frame(maxWidth: .infinity)
         .background(Color(nsColor: .underPageBackgroundColor))
+    }
+}
+
+private struct TabsWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Connect, New and Properties, at the right end of the tab row. View > Hide Toolbar hides them.
+private struct ToolbarButtons: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button { model.connect(model.selection) } label: {
+                Image(systemName: "play.fill").frame(width: 28, height: 22)
+            }
+            .disabled(model.selectedItem == nil)
+            .help("Connect (⌘↩)")
+
+            Menu {
+                NewItemMenu(ref: nil)
+            } label: {
+                Image(systemName: "plus")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .frame(width: 40, height: 22)
+            .help("New connection or folder")
+
+            Button { model.showInspector.toggle() } label: {
+                Image(systemName: "sidebar.right").frame(width: 28, height: 22)
+            }
+            .help("Show properties (⌥⌘P)")
+        }
+        .buttonStyle(.borderless)
+        .font(.system(size: 13))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
     }
 }
 

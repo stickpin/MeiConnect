@@ -6,6 +6,10 @@
 
 <p align="center">A connection manager for macOS: SSH, Remote Desktop, tunnels and AWS Session Manager connections in one tree, with every session in a tab.</p>
 
+<p align="center">
+  <img src="docs/screenshots/main.png" width="760" alt="MeiConnect with the connection tree and an SSH session">
+</p>
+
 - [Requirements](#requirements)
 - [Install and update](#install-and-update)
 - [Connection files](#connection-files)
@@ -157,6 +161,10 @@ The terminal's font and size are in Settings > Terminal. The cursor does not bli
 The editor saves a connection only when what it needs is filled in: Host, the jump host, or for
 AWS SSM the target instance, an access key and a region. Values from the folder count.
 
+<p align="center">
+  <img src="docs/screenshots/editor.png" width="760" alt="Editing an SSH connection that goes through AWS Session Manager">
+</p>
+
 ## Files (SFTP)
 
 SFTP connections open a files tab: this Mac on the left, the server on the right, with a divider
@@ -178,6 +186,10 @@ connection.
 
 Login, key, jump host and AWS SSM work as for the terminal; MeiConnect starts `ssh` with the
 server's SFTP subsystem.
+
+<p align="center">
+  <img src="docs/screenshots/files.png" width="820" alt="The files tab: this Mac on the left, the server on the right">
+</p>
 
 ## Tunnels
 
@@ -210,6 +222,10 @@ It also accepts a whole `ssh -L … -L …` command.
 Tunnels run over one SSH connection or over AWS SSM port forwarding. With SSM port forwarding, each
 port has its own session, no SSH is needed on the instance, and only Local ports are possible.
 
+<p align="center">
+  <img src="docs/screenshots/tunnels.png" width="760" alt="A tunnel tab with three forwards">
+</p>
+
 ## Remote Desktop
 
 RDP sessions open in tabs: directly, through an SSH jump host, or over AWS SSM.
@@ -237,7 +253,7 @@ View > Navigation Panel has three modes:
   It stays open until you open a connection, edit something or click beside it.
 - **Hide:** it stays away until you bring it back.
 
-The toolbar can be hidden with ⌥⌘T. Connections that are open have a filled icon and an eject
+The tabs sit in the title bar row, beside the panel. ⌥⌘T hides the toolbar buttons at the right end of that row. Connections that are open have a filled icon and an eject
 button that disconnects them.
 
 ## Keyboard shortcuts
@@ -256,7 +272,7 @@ button that disconnects them.
 | ⌥⇧⌘S | Save As |
 | ⇧⌘W | Close the document |
 | ⌃⌘S | Hide or bring back the navigation panel |
-| ⌥⌘T | Show or hide the toolbar |
+| ⌥⌘T | Show or hide the toolbar buttons |
 | ⌥⌘P | Show or hide Properties |
 | ⌘, | Settings |
 | ⌘Q | Quit |

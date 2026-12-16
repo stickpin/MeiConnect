@@ -2,6 +2,11 @@
 
 Each section is also the release note that the app shows for an update.
 
+## 1.3.2
+
+- The tabs moved up into the title bar row, so there is no empty row above them any more. Connect, New and Properties sit at the right end of that row; Hide Toolbar (⌥⌘T) hides only these buttons. An empty part of the row moves the window. In full screen the tabs are at the very top, as before.
+- The README has screenshots.
+
 ## 1.3.1
 
 - The files tab remembers the sort order you choose by clicking a column, for every connection and after a restart, until you change it.
