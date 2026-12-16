@@ -2,6 +2,11 @@
 
 Each section is also the release note that the app shows for an update.
 
+## 1.3.1
+
+- The files tab remembers the sort order you choose by clicking a column, for every connection and after a restart, until you change it.
+- Folders stay on top only when sorting by name, like Finder. Sorted by date, size or permissions, folders and files are mixed. Settings > Files, or right-click a column header, turns folders on top off.
+
 ## 1.3
 
 - SFTP connections open a files tab: this Mac on the left, the server on the right, with a divider you can drag. Each side has folders with size, date and permissions, back, forward, up, home and a path you can type.

@@ -3,11 +3,11 @@ import SwiftUI
 
 /// The pages of the Settings window.
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, appearance, files, terminal, remoteDesktop, tools
+    case general, appearance, files, terminal, browser, remoteDesktop, tools
 
     static let groups: [(title: String, pages: [SettingsPage])] = [
         ("MeiConnect", [.general, .appearance, .files]),
-        ("Connections", [.terminal, .remoteDesktop, .tools])
+        ("Connections", [.terminal, .browser, .remoteDesktop, .tools])
     ]
 
     var id: String { rawValue }
@@ -18,6 +18,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: return "Appearance"
         case .files: return "Connection Files"
         case .terminal: return "Terminal"
+        case .browser: return "Files"
         case .remoteDesktop: return "Remote Desktop"
         case .tools: return "SSH"
         }
@@ -29,6 +30,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: return "paintbrush"
         case .files: return "doc.text"
         case .terminal: return "terminal"
+        case .browser: return "folder"
         case .remoteDesktop: return "display"
         case .tools: return "wrench.and.screwdriver"
         }
@@ -40,6 +42,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: return "Colors, and how the navigation panel behaves."
         case .files: return "Where your connections are stored, and how they are saved and protected."
         case .terminal: return "The font of SSH sessions."
+        case .browser: return "How the files tab of SFTP connections lists folders."
         case .remoteDesktop: return "Defaults for RDP connections."
         case .tools: return "The program MeiConnect uses for SSH."
         }
@@ -52,6 +55,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: return "theme dark light navigation panel auto-hide delay seconds"
         case .files: return "document save auto-save location folder password encryption touch id finder"
         case .terminal: return "font size monaco text ssh"
+        case .browser: return "sftp files folders top sort order name date finder"
         case .remoteDesktop: return "rdp clipboard copy paste retina sharp windows"
         case .tools: return "path ssh program tool"
         }
@@ -137,6 +141,7 @@ struct SettingsView: View {
         case .appearance: AppearanceSettings()
         case .files: FileSettings()
         case .terminal: TerminalSettings()
+        case .browser: BrowserSettings()
         case .remoteDesktop: RemoteDesktopSettings()
         case .tools: ToolSettings()
         }
@@ -346,6 +351,22 @@ private struct RemoteDesktopSettings: View {
             Text("Picture")
         } footer: {
             Text("These settings apply to connections opened from now on.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct BrowserSettings: View {
+    @AppStorage(FileTableController.foldersOnTopKey) private var foldersOnTop = true
+
+    var body: some View {
+        Section {
+            Toggle("Keep folders on top when sorting by name", isOn: $foldersOnTop)
+        } header: {
+            Text("Sorting")
+        } footer: {
+            Text("Sorted by date, size or permissions, folders and files are mixed. The order you choose by clicking a column stays for every connection until you change it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 }

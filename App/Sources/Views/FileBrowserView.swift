@@ -525,7 +525,11 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             if column == .size { tableColumn.headerCell.alignment = .right }
             table.addTableColumn(tableColumn)
         }
-        table.sortDescriptors = [NSSortDescriptor(key: Column.name.rawValue, ascending: true)]
+        table.sortDescriptors = [Self.storedSort]
+        table.headerView?.menu = NSMenu()
+        table.headerView?.menu?.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(defaultsChanged),
+                                               name: UserDefaults.didChangeNotification, object: nil)
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -556,13 +560,46 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         }
     }
 
-    /// Folders first, then by the chosen column.
+    // MARK: Sort order: one for every list, kept until it is changed
+
+    private static let sortColumnKey = "filesSortColumn"
+    private static let sortAscendingKey = "filesSortAscending"
+    static let foldersOnTopKey = "filesFoldersOnTop"
+
+    private static var storedSort: NSSortDescriptor {
+        let defaults = UserDefaults.standard
+        let column = Column(rawValue: defaults.string(forKey: sortColumnKey) ?? "") ?? .name
+        return NSSortDescriptor(key: column.rawValue, ascending: defaults.object(forKey: sortAscendingKey) as? Bool ?? true)
+    }
+
+    /// Like Finder: folders on top, only when sorting by name.
+    static var foldersOnTop: Bool { UserDefaults.standard.object(forKey: foldersOnTopKey) as? Bool ?? true }
+
+    private var appliedFoldersOnTop = FileTableController.foldersOnTop
+
+    /// Another list or Settings changed the order: follow it.
+    @objc private func defaultsChanged() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let table = self.table, let list = self.list else { return }
+            let stored = Self.storedSort
+            let current = table.sortDescriptors.first
+            guard current?.key != stored.key || current?.ascending != stored.ascending || self.appliedFoldersOnTop != Self.foldersOnTop
+            else { return }
+            self.appliedFoldersOnTop = Self.foldersOnTop
+            if current?.key != stored.key || current?.ascending != stored.ascending { table.sortDescriptors = [stored] }
+            self.rows = []
+            self.update(list)
+        }
+    }
+
+    /// By the chosen column; folders first only by name, when that is on.
     private func sort(_ entries: [SFTPEntry]) -> [SFTPEntry] {
         let descriptor = table.sortDescriptors.first
         let ascending = descriptor?.ascending ?? true
         let column = Column(rawValue: descriptor?.key ?? "") ?? .name
+        let foldersFirst = column == .name && Self.foldersOnTop
         return entries.sorted { a, b in
-            if a.isDirectory != b.isDirectory { return a.isDirectory }
+            if foldersFirst, a.isDirectory != b.isDirectory { return a.isDirectory }
             let order: ComparisonResult
             switch column {
             case .name: order = a.name.localizedStandardCompare(b.name)
@@ -581,6 +618,10 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
         guard let list else { return }
+        if let descriptor = tableView.sortDescriptors.first, let key = descriptor.key {
+            UserDefaults.standard.set(key, forKey: Self.sortColumnKey)
+            UserDefaults.standard.set(descriptor.ascending, forKey: Self.sortAscendingKey)
+        }
         rows = []
         update(list)
     }
@@ -665,6 +706,14 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if menu === table.headerView?.menu {
+            let item = ActionMenuItem("Keep Folders on Top When Sorting by Name") {
+                UserDefaults.standard.set(!Self.foldersOnTop, forKey: Self.foldersOnTopKey)
+            }
+            item.state = Self.foldersOnTop ? .on : .off
+            menu.addItem(item)
+            return
+        }
         let row = table.clickedRow
         if row >= 0, row < rows.count, !table.selectedRowIndexes.contains(row) {
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
