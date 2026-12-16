@@ -184,6 +184,11 @@ connection.
 - Drag items from one side to the other to copy them, or use the arrow button or the right-click
   menu. Dragging to and from Finder works too.
 - New folder, rename and delete on both sides. On this Mac, delete moves to the Trash.
+- The keyboard works as in Finder: Return renames (Esc cancels), ⌘↓ or ⌘O opens, ⌘↑ goes to the
+  enclosing folder, ⌘[ and ⌘] go back and forward, ⌘⌫ deletes, ⇧⌘N makes a folder, ⇧⌘G types a path,
+  ⇧⌘. shows hidden files, ⌘C and ⌘V copy between the sides (and from Finder), Space shows Quick Look
+  (this Mac), ⌥↑ and ⌥↓ go to the first and last item, and typing a name selects it. Tab goes to the
+  other side.
 - When a file already exists, MeiConnect shows both with size and date and asks: Replace, Keep
   Both, Skip or Stop Copying. "Do this for all remaining files" answers the rest of the copy.
 - Copies run one after another in the transfer list, with progress and Stop. A stopped download

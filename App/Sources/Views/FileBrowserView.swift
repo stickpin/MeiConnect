@@ -1,6 +1,7 @@
 import AppKit
 import MeiConnectCore
 import SwiftUI
+import Quartz
 import UniformTypeIdentifiers
 
 /// A files tab: this Mac on the left, the server on the right, and the copies between them.
@@ -138,6 +139,8 @@ struct FilePaneView<Placeholder: View>: View {
     let tableActions: FileTable.Actions
     @ViewBuilder var placeholder: () -> Placeholder
     @State private var typedPath = ""
+    /// A folder just made: its name is edited as soon as it is listed, like in Finder.
+    @State private var renameNext: String?
     @FocusState private var editsPath: Bool
 
     init(pane: any FilePane, selection: Binding<Set<String>>, isRemote: Bool, copyAcross: @escaping ([SFTPEntry]) -> Void,
@@ -169,7 +172,8 @@ struct FilePaneView<Placeholder: View>: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     FileTable(pane: pane, isRemote: isRemote, entries: pane.visibleEntries, selection: $selection,
-                              actions: tableActions, newFolder: newFolder, rename: rename(_:), delete: confirmDelete(_:))
+                              actions: tableActions, newFolder: newFolder, rename: rename(_:), delete: confirmDelete(_:),
+                              renameNext: $renameNext, focusPath: { editsPath = true })
                 }
             } else {
                 placeholder()
@@ -248,9 +252,12 @@ struct FilePaneView<Placeholder: View>: View {
 
     // MARK: - Questions
 
+    /// Like Finder: "untitled folder" right away, with its name ready to type over.
     private func newFolder() {
-        askName(title: "New Folder", text: "Name of the new folder in \(pane.path):", initial: "untitled folder",
-                button: "Create") { pane.makeFolder(named: $0) }
+        let taken = Set(pane.entries.map(\.name))
+        let name = keepBothName("untitled folder") { taken.contains($0) }
+        renameNext = name
+        pane.makeFolder(named: name)
     }
 
     private func rename(_ entry: SFTPEntry) {
@@ -444,6 +451,8 @@ struct FileTable: NSViewRepresentable {
     let newFolder: () -> Void
     let rename: (SFTPEntry) -> Void
     let delete: ([SFTPEntry]) -> Void
+    @Binding var renameNext: String?
+    let focusPath: () -> Void
 
     func makeCoordinator() -> FileTableController { FileTableController() }
 
@@ -478,7 +487,7 @@ final class RemoteItemPromise: NSFilePromiseProvider {
 }
 
 final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate,
-                                 NSFilePromiseProviderDelegate {
+                                 NSFilePromiseProviderDelegate, NSTextFieldDelegate {
     var table: FileTableView!
     private var list: FileTable?
     private var rows: [SFTPEntry] = []
@@ -551,6 +560,14 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             isUpdating = true
             table.reloadData()
             isUpdating = false
+        }
+        if let name = list.renameNext, let row = rows.firstIndex(where: { $0.name == name }) {
+            DispatchQueue.main.async { [weak self] in
+                list.renameNext = nil
+                self?.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                self?.table.scrollRowToVisible(row)
+                self?.beginRename()
+            }
         }
         let wanted = IndexSet(rows.indices.filter { list.selection.contains(rows[$0].path) })
         if wanted != table.selectedRowIndexes {
@@ -683,6 +700,7 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isUpdating, let list else { return }
         let paths = Set(table.selectedRowIndexes.map { rows[$0].path })
+        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared()?.isVisible == true { QLPreviewPanel.shared()?.reloadData() }
         DispatchQueue.main.async { list.selection = paths }
     }
 
@@ -696,8 +714,107 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private var selectedEntries: [SFTPEntry] { table.selectedRowIndexes.filter { $0 < rows.count }.map { rows[$0] } }
 
+    /// ⌘↓ and ⌘O: a folder opens in the list; files open (on the server: download).
     func openSelection() {
-        if selectedEntries.count == 1 { list?.actions.open(selectedEntries[0]) }
+        let chosen = selectedEntries
+        if chosen.count == 1 { list?.actions.open(chosen[0]) } else { chosen.filter { !$0.isDirectory }.forEach { list?.actions.open($0) } }
+    }
+
+    var pane: (any FilePane)? { list?.pane }
+
+    func focusPath() { list?.focusPath() }
+
+    func newFolder() { list?.newFolder() }
+
+    // MARK: Renaming in place, like Finder
+
+    private var renaming: (field: NSTextField, entry: SFTPEntry, cancelled: Bool)?
+
+    func beginRename() {
+        guard renaming == nil, table.selectedRowIndexes.count == 1, let row = table.selectedRowIndexes.first, row < rows.count,
+              let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView,
+              let field = cell.textField else { return }
+        let entry = rows[row]
+        renaming = (field, entry, false)
+        field.isEditable = true
+        field.isSelectable = true
+        field.drawsBackground = true
+        field.backgroundColor = .textBackgroundColor
+        field.textColor = .labelColor
+        field.delegate = self
+        table.window?.makeFirstResponder(field)
+        let stem = entry.isDirectory ? entry.name : (entry.name as NSString).deletingPathExtension
+        field.currentEditor()?.selectedRange = NSRange(location: 0, length: (stem.isEmpty ? entry.name : stem).utf16.count)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard let renaming, control === renaming.field else { return false }
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            self.renaming?.cancelled = true
+            renaming.field.stringValue = renaming.entry.name
+            table.window?.makeFirstResponder(table)
+            return true
+        }
+        return false
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard let renaming, notification.object as? NSTextField === renaming.field else { return }
+        self.renaming = nil
+        let field = renaming.field
+        field.isEditable = false
+        field.isSelectable = false
+        field.drawsBackground = false
+        field.textColor = renaming.entry.isHidden ? .secondaryLabelColor : .labelColor
+        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+        if renaming.cancelled || name.isEmpty || name == renaming.entry.name || name.contains("/") {
+            field.stringValue = renaming.entry.name
+        } else {
+            pane?.rename(renaming.entry, to: name)
+        }
+        if table.window?.firstResponder !== table { table.window?.makeFirstResponder(table) }
+    }
+
+    // MARK: Copy and paste, also with Finder
+
+    /// ⌘C: Mac files as file URLs (Finder can paste them), server items as their paths.
+    func copySelection() {
+        let chosen = selectedEntries
+        guard !chosen.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        if isRemote {
+            pasteboard.writeObjects(chosen.map { entry in
+                let item = NSPasteboardItem()
+                item.setString(entry.path, forType: RemoteItemPromise.pathType)
+                return item
+            })
+        } else {
+            pasteboard.writeObjects(chosen.map { URL(fileURLWithPath: $0.path) as NSURL })
+        }
+    }
+
+    /// ⌘V: copies what the other side (or Finder) copied into the folder shown here.
+    func paste() {
+        let pasteboard = NSPasteboard.general
+        guard let actions = list?.actions else { return }
+        if isRemote {
+            guard let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+                  !urls.isEmpty else { return NSSound.beep() }
+            actions.dropFiles?(urls, nil)
+        } else {
+            let paths = pasteboard.pasteboardItems?.compactMap { $0.string(forType: RemoteItemPromise.pathType) } ?? []
+            guard !paths.isEmpty, let dropRemote = actions.dropRemote else { return NSSound.beep() }
+            dropRemote(paths, nil)
+        }
+    }
+
+    // MARK: Quick Look (this Mac)
+
+    var previewURLs: [URL] { isRemote ? [] : selectedEntries.map { URL(fileURLWithPath: $0.path) } }
+
+    func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
+        tableColumn?.identifier.rawValue == Column.name.rawValue && row < rows.count ? rows[row].name : nil
     }
 
     func deleteSelection() {
@@ -730,7 +847,7 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             if let downloadTo = actions.downloadTo { add("Download To…") { downloadTo(chosen) } }
             if let showInFinder = actions.showInFinder { add("Show in Finder") { showInFinder(chosen) } }
             menu.addItem(.separator())
-            if chosen.count == 1 { add("Rename…") { list.rename(chosen[0]) } }
+            if chosen.count == 1 { add("Rename") { [weak self] in self?.beginRename() } }
             add("Copy Path") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(chosen.map(\.path).joined(separator: "\n"), forType: .string)
@@ -740,7 +857,7 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             add(isRemote ? "Delete\(count)…" : "Move\(count) to Trash") { list.delete(chosen) }
             menu.addItem(.separator())
         }
-        add("New Folder…") { list.newFolder() }
+        add("New Folder") { list.newFolder() }
         if chosen.isEmpty, let showInFinder = actions.showInFinder { add("Show in Finder") { showInFinder([]) } }
         add("Refresh") { list.pane.refresh() }
     }
@@ -819,18 +936,122 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 }
 
-/// Return opens, ⌘⌫ deletes.
-final class FileTableView: NSTableView {
+/// The keyboard works as in a Finder list:
+/// Return renames, ⌘↓ or ⌘O opens, ⌘↑ goes up, ⌘[ and ⌘] go back and forward, ⌘⌫ deletes,
+/// ⇧⌘N makes a folder, ⇧⌘G types a path, ⇧⌘. shows hidden files, ⌘C and ⌘V copy,
+/// Space shows Quick Look (this Mac), ⌥↑ and ⌥↓ go to the first and last item, letters select by name.
+/// Tab goes to the other side.
+final class FileTableView: NSTableView, QLPreviewPanelDataSource {
     weak var controller: FileTableController?
 
     override func keyDown(with event: NSEvent) {
         let keys = event.charactersIgnoringModifiers ?? ""
-        if keys == "\r" {
-            controller?.openSelection()
-        } else if event.modifierFlags.contains(.command), keys == "\u{7f}" {
-            controller?.deleteSelection()
-        } else {
-            super.keyDown(with: event)
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let key = keys.unicodeScalars.first.map { Int($0.value) } ?? 0
+        switch (key, flags) {
+        case (13, []), (3, []): // Return, Enter
+            controller?.beginRename()
+        case (32, []):
+            togglePreview()
+        case (9, []), (25, [.shift]): // Tab, Shift-Tab
+            focusOtherSide()
+        case (NSUpArrowFunctionKey, [.option]):
+            selectRow(0)
+        case (NSDownArrowFunctionKey, [.option]):
+            selectRow(numberOfRows - 1)
+        default:
+            if !handleCommand(event) { super.keyDown(with: event) }
         }
+    }
+
+    /// Takes these keys ahead of the menu bar (⇧⌘N, ⌘O, …) while the list has the focus.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
+        return handleCommand(event) || super.performKeyEquivalent(with: event)
+    }
+
+    private func handleCommand(_ event: NSEvent) -> Bool {
+        guard let controller, let pane = controller.pane else { return false }
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let keys = (event.charactersIgnoringModifiers ?? "").lowercased()
+        let key = keys.unicodeScalars.first.map { Int($0.value) } ?? 0
+        switch (key, flags) {
+        case (NSDownArrowFunctionKey, [.command]), (Int(("o" as UnicodeScalar).value), [.command]):
+            controller.openSelection()
+        case (NSUpArrowFunctionKey, [.command]):
+            pane.goUp()
+        case (Int(("[" as UnicodeScalar).value), [.command]):
+            pane.goBack()
+        case (Int(("]" as UnicodeScalar).value), [.command]):
+            pane.goForward()
+        case (127, [.command]), (NSDeleteFunctionKey, [.command]):
+            controller.deleteSelection()
+        case (Int(("n" as UnicodeScalar).value), [.command, .shift]):
+            controller.newFolder()
+        case (Int(("g" as UnicodeScalar).value), [.command, .shift]):
+            controller.focusPath()
+        case (Int(("." as UnicodeScalar).value), [.command, .shift]), (Int((">" as UnicodeScalar).value), [.command, .shift]):
+            pane.showsHidden.toggle()
+        case (Int(("c" as UnicodeScalar).value), [.command]):
+            controller.copySelection()
+        case (Int(("v" as UnicodeScalar).value), [.command]):
+            controller.paste()
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func selectRow(_ row: Int) {
+        guard row >= 0, row < numberOfRows else { return }
+        selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        scrollRowToVisible(row)
+    }
+
+    /// The list on the other side of the same files tab.
+    private func focusOtherSide() {
+        func tables(_ view: NSView) -> [FileTableView] {
+            ((view as? FileTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables)
+        }
+        var ancestor = superview
+        while let view = ancestor {
+            let found = tables(view)
+            if found.count >= 2, let other = found.first(where: { $0 !== self }) {
+                window?.makeFirstResponder(other)
+                if other.selectedRow < 0, other.numberOfRows > 0 { other.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
+                return
+            }
+            ancestor = view.superview
+        }
+    }
+
+    // MARK: Quick Look
+
+    private func togglePreview() {
+        guard let panel = QLPreviewPanel.shared() else { return }
+        if QLPreviewPanel.sharedPreviewPanelExists() && panel.isVisible {
+            panel.orderOut(nil)
+        } else if !(controller?.previewURLs.isEmpty ?? true) {
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { !(controller?.previewURLs.isEmpty ?? true) }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = self
+        panel.reloadData()
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = nil
+    }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { controller?.previewURLs.count ?? 0 }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
+        controller?.previewURLs[index] as NSURL?
     }
 }

@@ -6,6 +6,7 @@ Each section is also the release note that the app shows for an update.
 
 - Right-click a tab for the same menu as its connection in the panel (Connect, Connect using SFTP, Disconnect, Edit…, and so on), plus Close Tab, Close Other Tabs and Close Tabs to the Right.
 - Drag a tab along the tab row to put it somewhere else.
+- Files: the keyboard works as in Finder. Return renames in place (Esc cancels), ⌘↓ or ⌘O opens, ⌘↑ goes up, ⌘[ and ⌘] go back and forward, ⌘⌫ deletes, ⇧⌘N makes "untitled folder" ready to rename, ⇧⌘G types a path, ⇧⌘. shows hidden files, ⌘C and ⌘V copy between the sides (and from Finder), Space shows Quick Look for files on this Mac, ⌥↑ and ⌥↓ go to the first and last item, and typing selects by name. Tab goes to the other side.
 
 ## 1.3.2
 
