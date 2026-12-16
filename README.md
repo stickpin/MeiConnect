@@ -166,7 +166,8 @@ terminal's folder when the shell reports it. This Mac starts in the folder last 
 connection.
 
 - Each side has back, forward, up, home, a path you can type, hidden files, and columns for name,
-  date, size and permissions.
+  date, size and permissions. The sort order you choose stays for every connection. Folders stay on
+  top only when sorting by name; Settings > Files or a right-click on a column header turns that off.
 - Drag items from one side to the other to copy them, or use the arrow button or the right-click
   menu. Dragging to and from Finder works too.
 - New folder, rename and delete on both sides. On this Mac, delete moves to the Trash.
@@ -271,6 +272,7 @@ While a Remote Desktop session has the keyboard, the keys listed under
 | Appearance | Light, dark or like macOS; the navigation panel and its delay |
 | Connection Files | Auto-save; the open files with their location and password |
 | Terminal | Font and size, with a preview |
+| Files | Folders on top when sorting by name |
 | Remote Desktop | Clipboard and Retina resolution |
 | SSH | Which `ssh` program to use |
 
