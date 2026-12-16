@@ -13,6 +13,7 @@
 - [Folders and inherited settings](#folders-and-inherited-settings)
 - [Credentials](#credentials)
 - [SSH](#ssh)
+- [Files (SFTP)](#files-sftp)
 - [Tunnels](#tunnels)
 - [Remote Desktop](#remote-desktop)
 - [Navigation panel and full screen](#navigation-panel-and-full-screen)
@@ -153,6 +154,30 @@ servers that require both work too. Your `~/.ssh/config` applies as usual.
 
 The terminal's font and size are in Settings > Terminal. The cursor does not blink.
 
+The editor saves a connection only when what it needs is filled in: Host, the jump host, or for
+AWS SSM the target instance, an access key and a region. Values from the folder count.
+
+## Files (SFTP)
+
+SFTP connections open a files tab: this Mac on the left, the server on the right, with a divider
+you can drag. For an SSH connection, right-click it and choose Connect using SFTP (⇧⌘F), or use the
+Files button in its tab: the files open in a tab next to the terminal, on the server in the
+terminal's folder when the shell reports it. This Mac starts in the folder last used for that
+connection.
+
+- Each side has back, forward, up, home, a path you can type, hidden files, and columns for name,
+  date, size and permissions.
+- Drag items from one side to the other to copy them, or use the arrow button or the right-click
+  menu. Dragging to and from Finder works too.
+- New folder, rename and delete on both sides. On this Mac, delete moves to the Trash.
+- When a file already exists, MeiConnect shows both with size and date and asks: Replace, Keep
+  Both, Skip or Stop Copying. "Do this for all remaining files" answers the rest of the copy.
+- Copies run one after another in the transfer list, with progress and Stop. A stopped download
+  leaves no half-finished file.
+
+Login, key, jump host and AWS SSM work as for the terminal; MeiConnect starts `ssh` with the
+server's SFTP subsystem.
+
 ## Tunnels
 
 Ports can be forwarded in two ways:
@@ -220,6 +245,7 @@ button that disconnects them.
 | --- | --- |
 | ⌘↩ | Connect the selected item |
 | ⌘I | Edit the selected item |
+| ⇧⌘F | Connect using SFTP: the files of the selected SSH connection, or of the SSH tab on show |
 | ⌘T | New SSH connection |
 | ⇧⌘N | New folder |
 | ⌘W | Close the tab |
@@ -250,7 +276,6 @@ While a Remote Desktop session has the keyboard, the keys listed under
 
 ## Not done yet
 
-- SFTP: connections can be created and saved, but not opened.
 - Starting a tunnel automatically: the switch is saved, but has no effect yet.
 - RDP: sound, copying files or pictures through the clipboard, several screens, and RD Gateway.
 - Importing from `~/.ssh/config`.
