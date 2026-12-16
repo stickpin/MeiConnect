@@ -7,6 +7,11 @@
 <p align="center">A connection manager for macOS: SSH, Remote Desktop, tunnels and AWS Session Manager connections in one tree, with every session in a tab.</p>
 
 <p align="center">
+  <a href="https://github.com/stickpin/MeiConnect/releases/latest"><img src="https://img.shields.io/github/v/release/stickpin/MeiConnect" alt="Version"></a>
+  <a href="https://github.com/stickpin/MeiConnect/releases"><img src="https://img.shields.io/github/downloads/stickpin/MeiConnect/total" alt="Downloads"></a>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/main.png" width="760" alt="MeiConnect with the connection tree and an SSH session">
 </p>
 
