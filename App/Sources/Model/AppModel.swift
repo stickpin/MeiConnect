@@ -389,6 +389,57 @@ final class AppModel {
     }
 }
 
+extension AppModel {
+    /// The server's files for an SSH or SFTP connection: beside its open terminal, or in a tab of their own.
+    func connectUsingSFTP(_ ref: NodeRef?) {
+        guard let ref, let itemID = ref.itemID, let open = document(id: ref.documentID),
+              let item = open.document.item(withID: itemID) else { return }
+        if item.type == .sftp { return connect(ref) }
+        guard item.type == .ssh else { return }
+        if let tab = sessions.tabs.first(where: { $0.kind == .terminal && $0.itemID == itemID && $0.isRunning }) {
+            sessions.activeTabID = tab.id
+            return showFilesPanel(tab.id)
+        }
+        do {
+            try sessions.openFiles(item: item, in: open.document)
+        } catch {
+            alertMessage = "\(item.name): \(error.localizedDescription)"
+        }
+    }
+
+    /// Whether the selected item is an SSH or SFTP connection.
+    var selectionOffersFiles: Bool {
+        guard let ref = selection, let itemID = ref.itemID,
+              let type = document(id: ref.documentID)?.document.item(withID: itemID)?.type else { return false }
+        return type == .ssh || type == .sftp
+    }
+
+    /// The terminal tab whose file panel ⇧⌘F shows or hides.
+    var filesPanelTab: SessionTab? {
+        sessions.activeTab.flatMap { $0.kind == .terminal && $0.type == .ssh && $0.isRunning ? $0 : nil }
+    }
+
+    func toggleFilesPanel(_ tabID: UUID) {
+        if sessions.filesPanelTabs.contains(tabID) {
+            sessions.hideFilesPanel(tabID)
+        } else {
+            showFilesPanel(tabID)
+        }
+    }
+
+    /// Also reconnects a panel whose connection ended.
+    func showFilesPanel(_ tabID: UUID) {
+        guard let itemID = sessions.tabs.first(where: { $0.id == tabID })?.itemID,
+              let open = documents.first(where: { $0.document.item(withID: itemID) != nil }),
+              let item = open.document.item(withID: itemID) else { return }
+        do {
+            try sessions.showFilesPanel(tabID, item: item, in: open.document)
+        } catch {
+            alertMessage = "\(item.name): \(error.localizedDescription)"
+        }
+    }
+}
+
 extension CommandError: @retroactive LocalizedError {
     public var errorDescription: String? { description }
 }

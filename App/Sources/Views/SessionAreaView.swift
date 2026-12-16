@@ -33,7 +33,15 @@ struct SessionAreaView: View {
         switch tab.kind {
         case .terminal:
             if let view = model.sessions.terminalView(for: tab.id) {
-                TerminalHost(view: view, isActive: tab.id == model.sessions.activeTabID)
+                HSplitView {
+                    TerminalHost(view: view, isActive: tab.id == model.sessions.activeTabID)
+                        .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+                    if let files = model.sessions.panelSession(for: tab.id) {
+                        FileBrowserView(session: files, onReconnect: { model.showFilesPanel(tab.id) })
+                            .id(ObjectIdentifier(files))
+                            .frame(minWidth: 340, idealWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
             }
         case .dashboard(let documentID, let folderID):
             DashboardView(documentID: documentID, folderID: folderID)
@@ -53,6 +61,11 @@ struct SessionAreaView: View {
             if let session = model.sessions.rdpSession(for: tab.id) {
                 RDPTabView(session: session, isActive: tab.id == model.sessions.activeTabID,
                            onClose: { model.closeTab(tab.id) })
+                    .id(ObjectIdentifier(session))
+            }
+        case .files:
+            if let session = model.sessions.fileSession(for: tab.id) {
+                FileBrowserView(session: session, onReconnect: { model.connectItem(id: tab.itemID) })
                     .id(ObjectIdentifier(session))
             }
         case .tunnel:
@@ -149,14 +162,27 @@ struct TabStrip: View {
 
     var body: some View {
         let sessions = model.sessions
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                ForEach(sessions.tabs) { tab in
-                    TabButton(tab: tab, isActive: tab.id == sessions.activeTabID,
-                              onSelect: { sessions.activeTabID = tab.id },
-                              onClose: { model.closeTab(tab.id) })
-                    Divider()
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(sessions.tabs) { tab in
+                        TabButton(tab: tab, isActive: tab.id == sessions.activeTabID,
+                                  onSelect: { sessions.activeTabID = tab.id },
+                                  onClose: { model.closeTab(tab.id) })
+                        Divider()
+                    }
                 }
+            }
+            if let tab = model.filesPanelTab {
+                let isShown = sessions.filesPanelTabs.contains(tab.id)
+                Button { model.toggleFilesPanel(tab.id) } label: {
+                    Label("Files", systemImage: isShown ? "folder.fill" : "folder")
+                        .font(.system(size: 12))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(isShown ? Color.accentColor : Color.secondary)
+                .padding(.horizontal, 10)
+                .help(isShown ? "Hide the server's files (⇧⌘F)" : "Show the server's files beside the terminal (⇧⌘F)")
             }
         }
         .frame(height: 26)

@@ -2,6 +2,13 @@
 
 Each section is also the release note that the app shows for an update.
 
+## Next
+
+- SFTP connections open a file browser: folders with size, date and permissions, back, up, home and a path you can type. Drop files from Finder to upload them, drag them out to download them, or use Upload… and Download…. New folder, rename and delete too, and a transfer list with progress and Stop.
+- When a file already exists, MeiConnect asks: Replace, Replace All, Keep Both or Skip.
+- Right-click an SSH connection and choose Connect using SFTP (⇧⌘F): with its terminal open, the files appear beside it, starting in the terminal's folder when the shell tells it; otherwise in a tab of their own. In an SSH tab, the Files button shows and hides them.
+- Login, key, jump host and AWS SSM work for files as they do for the terminal.
+
 ## 1.2.2
 
 - The connection editor saves only when the required fields are filled in: Host, the jump host, or for AWS SSM the target instance, an access key and a region. Values from the folder count. Empty required fields say "required", get a red frame, and the note next to Cancel takes you to the first one.

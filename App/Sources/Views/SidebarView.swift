@@ -142,6 +142,12 @@ struct SidebarView: View {
 
     private func itemMenu(_ ref: NodeRef) -> [NSMenuItem] {
         var items: [NSMenuItem] = [ActionMenuItem("Connect") { model.connect(ref) }]
+        if let itemID = ref.itemID, model.document(id: ref.documentID)?.document.item(withID: itemID)?.type == .ssh {
+            let files = ActionMenuItem("Connect using SFTP") { model.connectUsingSFTP(ref) }
+            files.keyEquivalent = "f"
+            files.keyEquivalentModifierMask = [.command, .shift]
+            items.append(files)
+        }
         if let itemID = ref.itemID, model.sessions.connectedItemIDs.contains(itemID) {
             items.append(ActionMenuItem("Disconnect") { model.sessions.disconnect(itemID: itemID) })
         }

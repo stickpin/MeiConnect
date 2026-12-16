@@ -11,6 +11,7 @@ struct SessionTab: Identifiable, Hashable {
         case notice(String)
         case tunnel
         case rdp
+        case files
     }
 
     let id = UUID()
@@ -22,7 +23,7 @@ struct SessionTab: Identifiable, Hashable {
     var itemID: String?
 
     /// True while the tab has a live session (not a folder page or a notice).
-    var isConnection: Bool { isRunning && (kind == .terminal || kind == .tunnel || kind == .rdp) }
+    var isConnection: Bool { isRunning && (kind == .terminal || kind == .tunnel || kind == .rdp || kind == .files) }
 }
 
 /// Open session tabs, and launching sessions in them.
@@ -53,11 +54,22 @@ final class SessionStore {
     @ObservationIgnored private var delegates: [UUID: TerminalDelegate] = [:]
     private var tunnelRuns: [UUID: TunnelRun] = [:]
     private var rdpSessions: [UUID: RDPSession] = [:]
+    private var fileSessions: [UUID: FileSession] = [:]
+    /// File panels beside terminals, by the terminal's tab.
+    private var panelSessions: [UUID: FileSession] = [:]
+    /// Terminal tabs that show their file panel.
+    private(set) var filesPanelTabs: Set<UUID> = []
+    /// The folder each terminal is in, when its shell says so.
+    @ObservationIgnored private var terminalDirectories: [UUID: String] = [:]
 
     init() {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             self?.tunnelRuns.values.forEach { $0.stop() }
             self?.rdpSessions.values.forEach { $0.stop() }
+            MainActor.assumeIsolated {
+                self?.fileSessions.values.forEach { $0.stop() }
+                self?.panelSessions.values.forEach { $0.stop() }
+            }
             SecretServer.shared.stop()
         }
     }
@@ -91,8 +103,7 @@ final class SessionStore {
         case .rdp:
             try openRDP(item: item, in: document)
         case .sftp:
-            addTab(SessionTab(title: item.name, type: .sftp, kind: .notice(
-                "The SFTP browser is planned for milestone 4.")))
+            try openFiles(item: item, in: document)
         case .tunnel:
             try openTunnel(item: item, in: document)
         case .folder:
@@ -183,6 +194,73 @@ final class SessionStore {
         tunnelRuns[id]
     }
 
+    // MARK: - Files
+
+    /// A tab with only the server's files: for SFTP connections, and for SSH connections without a terminal.
+    func openFiles(item: Item, in document: MeiDocument) throws {
+        let command = SecretServer.shared.prepare(
+            try TerminalCommandBuilder.build(item: item, in: document, options: launchOptions, sftp: true), in: document)
+        // Like a tunnel: an open browser is shown again, an ended one connects anew.
+        let id: UUID
+        if let existing = tabs.first(where: { $0.kind == .files && $0.itemID == item.id }) {
+            activeTabID = existing.id
+            if MainActor.assumeIsolated({ fileSessions[existing.id]?.isRunning == true }) { return }
+            id = existing.id
+        } else {
+            var tab = SessionTab(title: item.name, type: .sftp, kind: .files)
+            tab.itemID = item.id
+            addTab(tab)
+            id = tab.id
+        }
+        MainActor.assumeIsolated {
+            fileSessions[id]?.stop()
+            let session = FileSession(title: item.name, command: command)
+            session.onStateChange = { [weak self] running in
+                guard let self, let index = self.tabs.firstIndex(where: { $0.id == id }) else { return }
+                self.tabs[index].isRunning = running
+            }
+            fileSessions[id] = session
+            session.start()
+        }
+    }
+
+    func fileSession(for id: UUID) -> FileSession? {
+        fileSessions[id]
+    }
+
+    /// Shows the file panel of a terminal tab, connecting it when it is not connected.
+    func showFilesPanel(_ tabID: UUID, item: Item, in document: MeiDocument) throws {
+        let isRunning = MainActor.assumeIsolated { panelSessions[tabID]?.isRunning == true }
+        if !isRunning {
+            let command = SecretServer.shared.prepare(
+                try TerminalCommandBuilder.build(item: item, in: document, options: launchOptions, sftp: true), in: document)
+            let start = terminalDirectories[tabID]
+            MainActor.assumeIsolated {
+                panelSessions[tabID]?.stop()
+                let session = FileSession(title: item.name, command: command, startPath: start)
+                panelSessions[tabID] = session
+                session.start()
+            }
+        }
+        filesPanelTabs.insert(tabID)
+    }
+
+    /// The panel stays connected while hidden, so that it opens again at once.
+    func hideFilesPanel(_ tabID: UUID) {
+        filesPanelTabs.remove(tabID)
+    }
+
+    func panelSession(for tabID: UUID) -> FileSession? {
+        filesPanelTabs.contains(tabID) ? panelSessions[tabID] : nil
+    }
+
+    fileprivate func directoryChanged(_ tabID: UUID, to directory: String?) {
+        guard let directory else { return }
+        // OSC 7 sends file://host/path.
+        let path = directory.hasPrefix("/") ? directory : URL(string: directory)?.path
+        if let path, !path.isEmpty { terminalDirectories[tabID] = path }
+    }
+
     // MARK: - RDP
 
     private func openRDP(item: Item, in document: MeiDocument) throws {
@@ -230,6 +308,10 @@ final class SessionStore {
         delegates.removeValue(forKey: id)
         tunnelRuns.removeValue(forKey: id)?.stop()
         rdpSessions.removeValue(forKey: id)?.stop()
+        if let files = fileSessions.removeValue(forKey: id) { MainActor.assumeIsolated { files.stop() } }
+        if let panel = panelSessions.removeValue(forKey: id) { MainActor.assumeIsolated { panel.stop() } }
+        filesPanelTabs.remove(id)
+        terminalDirectories[id] = nil
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs.remove(at: index)
         if activeTabID == id {
@@ -304,7 +386,10 @@ private final class TerminalDelegate: NSObject, LocalProcessTerminalViewDelegate
 
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {}
-    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
+        let id = tabID
+        DispatchQueue.main.async { [weak self] in self?.store?.directoryChanged(id, to: directory) }
+    }
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         let id = tabID

@@ -75,6 +75,14 @@ struct MeiConnectApp: App {
             CommandMenu("Connection") {
                 Button("Connect") { model.connect(model.selection) }
                     .keyboardShortcut(.return, modifiers: .command)
+                if let tab = model.filesPanelTab {
+                    Button(model.sessions.filesPanelTabs.contains(tab.id) ? "Hide Files" : "Show Files") { model.toggleFilesPanel(tab.id) }
+                        .keyboardShortcut("f", modifiers: [.command, .shift])
+                } else {
+                    Button("Connect using SFTP") { model.connectUsingSFTP(model.selection) }
+                        .keyboardShortcut("f", modifiers: [.command, .shift])
+                        .disabled(!model.selectionOffersFiles)
+                }
                 Button("Edit…") { if let ref = model.selection { model.beginEdit(ref) } }
                     .keyboardShortcut("i", modifiers: .command)
                 Divider()

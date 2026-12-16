@@ -14,6 +14,24 @@ final class CommandTests: XCTestCase {
         XCTAssertTrue(cmd.environment.isEmpty)
     }
 
+    func testSFTPStartsTheSubsystem() throws {
+        var item = Item(type: .sftp, name: "files", host: "web.local", settings: Settings(user: "deploy"))
+        item.forwards = [PortForward(location: .local, sourcePort: 8080, destination: "localhost:80")]
+        let doc = MeiDocument(name: "t", items: [item])
+        let cmd = try TerminalCommandBuilder.build(item: item, in: doc, options: options)
+        XCTAssertEqual(Array(cmd.arguments.suffix(3)), ["-s", "deploy@web.local", "sftp"])
+        XCTAssertTrue(cmd.arguments.contains("-T"))
+        XCTAssertFalse(cmd.arguments.contains("-L"))
+        XCTAssertEqual(cmd.environment["SSH_ASKPASS_REQUIRE"], "force")
+        // An SSH connection browses its files the same way, also when it opens a shell over SSM.
+        let ssh = Item(type: .ssh, name: "box", host: "h", settings: Settings(
+            aws: AWSSettings(key: "k"), transport: Transport(kind: .ssm, target: "i-0abc", ssmMode: .shell)))
+        let ssmDoc = MeiDocument(name: "t", items: [ssh], awsKeys: [key])
+        let files = try TerminalCommandBuilder.build(item: ssh, in: ssmDoc, options: options, sftp: true)
+        XCTAssertEqual(files.executable, "/usr/bin/ssh")
+        XCTAssertEqual(Array(files.arguments.suffix(3)), ["-s", "i-0abc", "sftp"])
+    }
+
     func testJumpHostAndKeyCredential() throws {
         let key = Credential(name: "k", username: "admin", keyPath: "~/.ssh/k", passphraseRef: "ref-1")
         let item = Item(type: .ssh, name: "app", host: "10.0.0.2", settings: Settings(

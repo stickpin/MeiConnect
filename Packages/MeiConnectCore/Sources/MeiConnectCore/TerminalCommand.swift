@@ -98,14 +98,18 @@ public let askpassMarkerKey = "MEICONNECT_ASKPASS"
 
 public enum TerminalCommandBuilder {
     /// Builds the command that opens a terminal for an SSH connection.
-    public static func build(item: Item, in document: MeiDocument, options: LaunchOptions = LaunchOptions()) throws -> TerminalCommand {
-        guard item.type == .ssh || item.type == .tunnel else { throw CommandError.notATerminalConnection(item.type) }
-        let isTunnel = item.type == .tunnel
+    /// - Parameter sftp: start the server's SFTP subsystem instead of a shell. SFTP connections always do;
+    ///   for an SSH connection this browses its files.
+    public static func build(item: Item, in document: MeiDocument, options: LaunchOptions = LaunchOptions(),
+                             sftp: Bool = false) throws -> TerminalCommand {
+        let isSFTP = sftp || item.type == .sftp
+        guard item.type == .ssh || item.type == .tunnel || item.type == .sftp else { throw CommandError.notATerminalConnection(item.type) }
+        let isTunnel = item.type == .tunnel && !isSFTP
         let settings = document.effectiveSettings(for: item.id)
         let credential = document.credential(for: settings)
         let transport = settings.transport ?? .direct
 
-        if !isTunnel, transport.kind == .ssm, (transport.ssmMode ?? .ssh) == .shell {
+        if !isTunnel, !isSFTP, transport.kind == .ssm, (transport.ssmMode ?? .ssh) == .shell {
             guard let target = nonEmpty(transport.target) else { throw CommandError.missingSSMTarget }
             return try SSMSession(target: target).command(document: document, aws: settings.aws, options: options)
         }
@@ -116,6 +120,8 @@ public enum TerminalCommandBuilder {
         if isTunnel {
             // No shell, no terminal: the connection exists only to carry the forwards.
             args += ["-N", "-T"]
+        } else if isSFTP {
+            args += ["-T"]
         }
         var env: [String: String] = [:]
         let destinationHost: String
@@ -137,7 +143,8 @@ public enum TerminalCommandBuilder {
             env.merge(proxy.environment) { $1 }
         }
 
-        let forwards = item.effectiveForwards
+        // A file browser never carries the connection's forwards: the terminal does.
+        let forwards = isSFTP ? [] : item.effectiveForwards
         if isTunnel, forwards.isEmpty { throw CommandError.noForwards }
         for forward in forwards {
             if let forwardArgs = forward.sshArguments { args += forwardArgs }
@@ -155,8 +162,8 @@ public enum TerminalCommandBuilder {
         }
         let passwordRef = nonEmpty(credential?.secretRef)
         let passphraseRef = nonEmpty(credential?.passphraseRef)
-        // A tunnel has no terminal, so even a host-key question must go through askpass.
-        if let askpass = options.askpassExecutable, isTunnel || passwordRef != nil || passphraseRef != nil {
+        // A tunnel or file browser has no terminal, so even a host-key question must go through askpass.
+        if let askpass = options.askpassExecutable, isTunnel || isSFTP || passwordRef != nil || passphraseRef != nil {
             env["SSH_ASKPASS"] = askpass
             env["SSH_ASKPASS_REQUIRE"] = "force"
             env[askpassMarkerKey] = "1"
@@ -164,7 +171,9 @@ public enum TerminalCommandBuilder {
             if let passphraseRef { env[askpassPassphraseRefKey] = passphraseRef }
         }
         let user = nonEmpty(settings.user) ?? nonEmpty(credential?.username)
+        if isSFTP { args.append("-s") }
         args.append(user.map { "\($0)@\(destinationHost)" } ?? destinationHost)
+        if isSFTP { args.append("sftp") }
         return TerminalCommand(executable: options.sshPath, arguments: args, environment: env)
     }
 

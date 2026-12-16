@@ -1,0 +1,679 @@
+import AppKit
+import MeiConnectCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The files of one server: a folder list with copying in both directions. Shown as its own tab
+/// for SFTP connections; built to sit beside a terminal as well.
+struct FileBrowserView: View {
+    let session: FileSession
+    let onReconnect: () -> Void
+    @State private var selection: Set<String> = []
+    @State private var typedPath = ""
+    @FocusState private var editsPath: Bool
+
+    private var selected: [SFTPEntry] { session.visibleEntries.filter { selection.contains($0.path) } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            Divider()
+            content
+            if !session.transfers.isEmpty {
+                Divider()
+                TransferList(session: session)
+            }
+            Divider()
+            statusBar
+        }
+        .background(WindowReader { session.window = $0 })
+        .onChange(of: session.path) { _, path in
+            typedPath = path
+            selection = []
+        }
+        .onAppear { typedPath = session.path }
+    }
+
+    private var isConnected: Bool { session.state == .connected }
+
+    private var toolbar: some View {
+        HStack(spacing: 6) {
+            Group {
+                Button { session.goBack() } label: { Image(systemName: "chevron.left") }
+                    .help("Back").disabled(!session.canGoBack)
+                Button { session.goForward() } label: { Image(systemName: "chevron.right") }
+                    .help("Forward").disabled(!session.canGoForward)
+                Button { session.goUp() } label: { Image(systemName: "arrow.up") }
+                    .help("Enclosing folder").disabled(session.path == "/" || session.path.isEmpty)
+                Button { session.goHome() } label: { Image(systemName: "house") }
+                    .help("Home folder")
+            }
+            .disabled(!isConnected)
+            TextField("Path", text: $typedPath)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12, design: .monospaced))
+                .focused($editsPath)
+                .onSubmit { session.open(typed: typedPath) }
+                .onChange(of: editsPath) { _, editing in if !editing { typedPath = session.path } }
+                .disabled(!isConnected)
+            Group {
+                Button { session.refresh() } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Refresh")
+                Toggle(isOn: Binding(get: { session.showsHidden }, set: { session.showsHidden = $0 })) {
+                    Image(systemName: session.showsHidden ? "eye" : "eye.slash")
+                }
+                .toggleStyle(.button)
+                .help(session.showsHidden ? "Hide hidden files" : "Show hidden files")
+                Button { newFolder() } label: { Image(systemName: "folder.badge.plus") }
+                    .help("New folder")
+                Button { chooseUploads() } label: { Image(systemName: "square.and.arrow.up") }
+                    .help("Upload files or folders here")
+                Button { chooseDownloadFolder(for: selected) } label: { Image(systemName: "square.and.arrow.down") }
+                    .help("Download the selected items").disabled(selected.isEmpty)
+            }
+            .disabled(!isConnected)
+        }
+        .buttonStyle(.borderless)
+        .imageScale(.large)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch session.state {
+        case .connecting:
+            VStack(spacing: 10) {
+                ProgressView()
+                Text("Connecting to \(session.title)…").foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let message):
+            VStack(spacing: 12) {
+                Image(systemName: "externaldrive.badge.xmark")
+                    .font(.system(size: 34))
+                    .foregroundStyle(.secondary)
+                Text(session.title).font(.title3.weight(.semibold))
+                ScrollView {
+                    Text(message)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: 520)
+                }
+                .frame(maxHeight: 200)
+                .fixedSize(horizontal: false, vertical: true)
+                Button("Reconnect") { onReconnect() }
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .connected:
+            if let error = session.listError {
+                VStack(spacing: 8) {
+                    Text("Could not open \(session.path)").font(.headline)
+                    Text(error).foregroundStyle(.secondary)
+                    Button("Home Folder") { session.goHome() }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                FileTable(session: session, entries: session.visibleEntries, selection: $selection,
+                          actions: FileTable.Actions(
+                              open: open, download: chooseDownloadFolder(for:), rename: rename(_:),
+                              delete: confirmDelete(_:), newFolder: newFolder, upload: chooseUploads))
+            }
+        }
+    }
+
+    private var statusBar: some View {
+        HStack(spacing: 6) {
+            if session.isLoading { ProgressView().controlSize(.mini) }
+            Text(statusText)
+            Spacer()
+            Text("Drop files here to upload, drag them out to download.")
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+    }
+
+    private var statusText: String {
+        guard session.state == .connected else { return "" }
+        let count = session.visibleEntries.count
+        var text = count == 1 ? "1 item" : "\(count) items"
+        if !selection.isEmpty { text += ", \(selection.count) selected" }
+        let hidden = session.entries.count - count
+        if hidden > 0 { text += " (\(hidden) hidden)" }
+        return text
+    }
+
+    // MARK: - Actions
+
+    private func open(_ entry: SFTPEntry) {
+        if entry.isDirectory {
+            session.open(entry.path)
+        } else if let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+            session.download([entry], to: downloads)
+        }
+    }
+
+    private func chooseDownloadFolder(for entries: [SFTPEntry]) {
+        guard !entries.isEmpty else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "Download Here"
+        panel.message = entries.count == 1 ? "Where should “\(entries[0].name)” go?" : "Where should the \(entries.count) items go?"
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        present(panel) { session.download(entries, to: $0[0]) }
+    }
+
+    private func chooseUploads() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Upload"
+        panel.message = "Upload to \(session.path)"
+        present(panel) { session.upload($0) }
+    }
+
+    private func present(_ panel: NSOpenPanel, then use: @escaping ([URL]) -> Void) {
+        if let window = session.window {
+            panel.beginSheetModal(for: window) { if $0 == .OK, !panel.urls.isEmpty { use(panel.urls) } }
+        } else if panel.runModal() == .OK, !panel.urls.isEmpty {
+            use(panel.urls)
+        }
+    }
+
+    private func newFolder() {
+        askName(title: "New Folder", text: "Name of the new folder in \(session.path):", initial: "untitled folder",
+                button: "Create") { session.makeFolder(named: $0) }
+    }
+
+    private func rename(_ entry: SFTPEntry) {
+        askName(title: "Rename “\(entry.name)”", text: "New name:", initial: entry.name, button: "Rename") {
+            session.rename(entry, to: $0)
+        }
+    }
+
+    private func confirmDelete(_ entries: [SFTPEntry]) {
+        guard !entries.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = entries.count == 1 ? "Delete “\(entries[0].name)”?" : "Delete \(entries.count) items?"
+        alert.informativeText = entries.contains(where: { $0.isDirectory && !$0.isLink })
+            ? "This deletes them on the server, folders with everything in them. It cannot be undone."
+            : "This deletes them on the server. It cannot be undone."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        run(alert) { if $0 == .alertFirstButtonReturn { session.delete(entries) } }
+    }
+
+    private func askName(title: String, text: String, initial: String, button: String, then use: @escaping (String) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: initial)
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        run(alert) { response in
+            let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+            if response == .alertFirstButtonReturn, !name.isEmpty { use(name) }
+        }
+        // Select the name without its extension, like Finder.
+        DispatchQueue.main.async {
+            let stem = (initial as NSString).deletingPathExtension
+            field.currentEditor()?.selectedRange = NSRange(location: 0, length: (stem.isEmpty ? initial : stem).utf16.count)
+        }
+    }
+
+    private func run(_ alert: NSAlert, then handle: @escaping (NSApplication.ModalResponse) -> Void) {
+        if let window = session.window, window.attachedSheet == nil {
+            alert.beginSheetModal(for: window, completionHandler: handle)
+        } else {
+            handle(alert.runModal())
+        }
+    }
+}
+
+/// The copies of one file browser, newest at the bottom.
+private struct TransferList: View {
+    let session: FileSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Transfers").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Button("Clear") { session.clearFinishedTransfers() }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .disabled(!session.transfers.contains(where: \.isFinished))
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 5)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(session.transfers) { TransferRow(transfer: $0).id($0.id) }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                }
+                .onChange(of: session.transfers.count) { _, _ in
+                    if let last = session.transfers.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                }
+            }
+            .frame(height: min(CGFloat(session.transfers.count) * 40 + 10, 150))
+        }
+    }
+}
+
+private struct TransferRow: View {
+    let transfer: FileTransfer
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: transfer.direction == .upload ? "arrow.up.circle" : "arrow.down.circle")
+                .foregroundStyle(.secondary)
+                .imageScale(.large)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(transfer.name).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                        Text(detail).font(.caption).foregroundStyle(detailColor).monospacedDigit()
+                    }
+                }
+                if transfer.state == .running {
+                    TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                        if transfer.total > 0 {
+                            ProgressView(value: Double(min(transfer.progress.done, transfer.total)), total: Double(transfer.total))
+                        } else {
+                            ProgressView().progressViewStyle(.linear)
+                        }
+                    }
+                    .controlSize(.small)
+                } else {
+                    Text((transfer.direction == .upload ? "to " : "into ") + transfer.destination)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                }
+            }
+            if !transfer.isFinished {
+                Button { transfer.cancel() } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Stop")
+            }
+        }
+    }
+
+    private var detail: String {
+        let done = ByteCountFormatter.string(fromByteCount: transfer.progress.done, countStyle: .file)
+        switch transfer.state {
+        case .waiting: return "Waiting"
+        case .running:
+            return transfer.total > 0 ? "\(done) of \(ByteCountFormatter.string(fromByteCount: transfer.total, countStyle: .file))" : done
+        case .done: return "Done, \(done)"
+        case .skipped: return "Skipped"
+        case .cancelled: return "Stopped"
+        case .failed(let message): return message
+        }
+    }
+
+    private var detailColor: Color {
+        if case .failed = transfer.state { return .red }
+        return .secondary
+    }
+}
+
+/// Hands over the window a view is in.
+struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { found(view.window) }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { found(view.window) }
+    }
+}
+
+// MARK: - The list
+
+/// The folder's contents as a native table, with drag and drop to and from Finder.
+struct FileTable: NSViewRepresentable {
+    struct Actions {
+        var open: (SFTPEntry) -> Void
+        var download: ([SFTPEntry]) -> Void
+        var rename: (SFTPEntry) -> Void
+        var delete: ([SFTPEntry]) -> Void
+        var newFolder: () -> Void
+        var upload: () -> Void
+    }
+
+    let session: FileSession
+    let entries: [SFTPEntry]
+    @Binding var selection: Set<String>
+    let actions: Actions
+
+    func makeCoordinator() -> FileTableController { FileTableController() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let controller = context.coordinator
+        controller.table = controller.makeTable()
+        let scroll = NSScrollView()
+        scroll.documentView = controller.table
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        controller.update(self)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.update(self)
+    }
+}
+
+final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate,
+                                 NSFilePromiseProviderDelegate {
+    var table: FileTableView!
+    private var list: FileTable?
+    private var rows: [SFTPEntry] = []
+    private var isUpdating = false
+    private let promiseQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    private enum Column: String, CaseIterable {
+        case name, modified, size, permissions
+
+        var title: String {
+            switch self {
+            case .name: return "Name"
+            case .modified: return "Date Modified"
+            case .size: return "Size"
+            case .permissions: return "Permissions"
+            }
+        }
+    }
+
+    func makeTable() -> FileTableView {
+        let table = FileTableView()
+        table.controller = self
+        table.style = .inset
+        table.usesAlternatingRowBackgroundColors = true
+        table.allowsMultipleSelection = true
+        table.rowHeight = 22
+        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        for column in Column.allCases {
+            let tableColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.rawValue))
+            tableColumn.title = column.title
+            tableColumn.sortDescriptorPrototype = NSSortDescriptor(key: column.rawValue, ascending: true)
+            switch column {
+            case .name: tableColumn.width = 300; tableColumn.minWidth = 120
+            case .modified: tableColumn.width = 160; tableColumn.minWidth = 100
+            case .size: tableColumn.width = 80; tableColumn.minWidth = 60
+            case .permissions: tableColumn.width = 100; tableColumn.minWidth = 80
+            }
+            if column == .size { tableColumn.headerCell.alignment = .right }
+            table.addTableColumn(tableColumn)
+        }
+        table.sortDescriptors = [NSSortDescriptor(key: Column.name.rawValue, ascending: true)]
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.doubleAction = #selector(doubleClicked)
+        table.menu = NSMenu()
+        table.menu?.delegate = self
+        table.registerForDraggedTypes([.fileURL])
+        table.setDraggingSourceOperationMask(.copy, forLocal: false)
+        table.draggingDestinationFeedbackStyle = .regular
+        return table
+    }
+
+    func update(_ list: FileTable) {
+        self.list = list
+        let sorted = sort(list.entries)
+        if sorted != rows {
+            rows = sorted
+            isUpdating = true
+            table.reloadData()
+            isUpdating = false
+        }
+        let wanted = IndexSet(rows.indices.filter { list.selection.contains(rows[$0].path) })
+        if wanted != table.selectedRowIndexes {
+            isUpdating = true
+            table.selectRowIndexes(wanted, byExtendingSelection: false)
+            isUpdating = false
+        }
+    }
+
+    /// Folders first, then by the chosen column.
+    private func sort(_ entries: [SFTPEntry]) -> [SFTPEntry] {
+        let descriptor = table.sortDescriptors.first
+        let ascending = descriptor?.ascending ?? true
+        let column = Column(rawValue: descriptor?.key ?? "") ?? .name
+        return entries.sorted { a, b in
+            if a.isDirectory != b.isDirectory { return a.isDirectory }
+            let order: ComparisonResult
+            switch column {
+            case .name: order = a.name.localizedStandardCompare(b.name)
+            case .modified: order = (a.modified ?? .distantPast).compare(b.modified ?? .distantPast)
+            case .size: order = (a.size ?? 0) == (b.size ?? 0) ? .orderedSame : ((a.size ?? 0) < (b.size ?? 0) ? .orderedAscending : .orderedDescending)
+            case .permissions: order = a.permissionsText.compare(b.permissionsText)
+            }
+            if order == .orderedSame { return a.name.localizedStandardCompare(b.name) == .orderedAscending }
+            return ascending ? order == .orderedAscending : order == .orderedDescending
+        }
+    }
+
+    // MARK: Data
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        guard let list else { return }
+        rows = []
+        update(list)
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard let tableColumn, let column = Column(rawValue: tableColumn.identifier.rawValue) else { return nil }
+        let entry = rows[row]
+        let cell = tableView.makeView(withIdentifier: tableColumn.identifier, owner: self) as? NSTableCellView ?? makeCell(column)
+        switch column {
+        case .name:
+            cell.textField?.stringValue = entry.name
+            cell.imageView?.image = Self.icon(for: entry)
+            cell.textField?.textColor = entry.isHidden ? .secondaryLabelColor : .labelColor
+        case .modified:
+            cell.textField?.stringValue = entry.modified?.formatted(date: .abbreviated, time: .shortened) ?? ""
+        case .size:
+            cell.textField?.stringValue = entry.isDirectory ? "--" : ByteCountFormatter.string(fromByteCount: Int64(entry.size ?? 0), countStyle: .file)
+        case .permissions:
+            cell.textField?.stringValue = entry.permissionsText
+        }
+        return cell
+    }
+
+    private func makeCell(_ column: Column) -> NSTableCellView {
+        let cell = NSTableCellView()
+        cell.identifier = NSUserInterfaceItemIdentifier(column.rawValue)
+        let text = NSTextField(labelWithString: "")
+        text.lineBreakMode = .byTruncatingMiddle
+        text.translatesAutoresizingMaskIntoConstraints = false
+        text.textColor = column == .name ? .labelColor : .secondaryLabelColor
+        if column == .permissions { text.font = .monospacedSystemFont(ofSize: 11, weight: .regular) }
+        if column == .size { text.alignment = .right }
+        cell.addSubview(text)
+        cell.textField = text
+        var constraints = [text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                           text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2)]
+        if column == .name {
+            let image = NSImageView()
+            image.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(image)
+            cell.imageView = image
+            constraints += [image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+                            image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                            image.widthAnchor.constraint(equalToConstant: 16), image.heightAnchor.constraint(equalToConstant: 16),
+                            text.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 6)]
+        } else {
+            constraints.append(text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2))
+        }
+        NSLayoutConstraint.activate(constraints)
+        return cell
+    }
+
+    private static func icon(for entry: SFTPEntry) -> NSImage {
+        let type: UTType = entry.isDirectory ? .folder : (UTType(filenameExtension: (entry.name as NSString).pathExtension) ?? .data)
+        let image = NSWorkspace.shared.icon(for: type)
+        image.size = NSSize(width: 16, height: 16)
+        return image
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !isUpdating, let list else { return }
+        let paths = Set(table.selectedRowIndexes.map { rows[$0].path })
+        DispatchQueue.main.async { list.selection = paths }
+    }
+
+    // MARK: Actions
+
+    @objc private func doubleClicked() {
+        let row = table.clickedRow
+        guard row >= 0, row < rows.count else { return }
+        list?.actions.open(rows[row])
+    }
+
+    private var selectedEntries: [SFTPEntry] { table.selectedRowIndexes.filter { $0 < rows.count }.map { rows[$0] } }
+
+    func openSelection() {
+        if selectedEntries.count == 1 { list?.actions.open(selectedEntries[0]) }
+    }
+
+    func deleteSelection() {
+        if !selectedEntries.isEmpty { list?.actions.delete(selectedEntries) }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = table.clickedRow
+        if row >= 0, row < rows.count, !table.selectedRowIndexes.contains(row) {
+            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+        let chosen = row >= 0 ? selectedEntries : []
+        func add(_ title: String, _ action: @escaping () -> Void) {
+            menu.addItem(ActionMenuItem(title, action))
+        }
+        if let list {
+            if chosen.count == 1, chosen[0].isDirectory { add("Open") { list.actions.open(chosen[0]) } }
+            if !chosen.isEmpty {
+                add(chosen.count == 1 ? "Download…" : "Download \(chosen.count) Items…") { list.actions.download(chosen) }
+                if chosen.count == 1 { add("Rename…") { list.actions.rename(chosen[0]) } }
+                add("Copy Path") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(chosen.map(\.path).joined(separator: "\n"), forType: .string)
+                }
+                menu.addItem(.separator())
+                add(chosen.count == 1 ? "Delete…" : "Delete \(chosen.count) Items…") { list.actions.delete(chosen) }
+                menu.addItem(.separator())
+            }
+            add("New Folder…") { list.actions.newFolder() }
+            add("Upload…") { list.actions.upload() }
+            add("Refresh") { list.session.refresh() }
+        }
+    }
+
+    // MARK: Dragging out: Finder asks for each file once it is dropped
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        let entry = rows[row]
+        let type: UTType = entry.isDirectory ? .folder : (UTType(filenameExtension: (entry.name as NSString).pathExtension) ?? .data)
+        let provider = NSFilePromiseProvider(fileType: type.identifier, delegate: self)
+        provider.userInfo = entry
+        return provider
+    }
+
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+        (provider.userInfo as? SFTPEntry)?.name ?? "file"
+    }
+
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL,
+                             completionHandler: @escaping (Error?) -> Void) {
+        guard let entry = provider.userInfo as? SFTPEntry else { return completionHandler(CocoaError(.fileWriteUnknown)) }
+        let folder = url.deletingLastPathComponent()
+        // Called on `promiseQueue`; the copy itself is started on the main thread and waited for here,
+        // so that Finder knows when the file is complete.
+        let done = DispatchSemaphore(value: 0)
+        var result: Error?
+        DispatchQueue.main.async { [weak self] in
+            guard let session = self?.list?.session else {
+                result = CocoaError(.fileWriteUnknown)
+                done.signal()
+                return
+            }
+            session.download([entry], to: folder) { error in
+                result = error is CancellationError ? nil : error
+                done.signal()
+            }
+        }
+        done.wait()
+        completionHandler(result)
+    }
+
+    func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue { promiseQueue }
+
+    // MARK: Dropping in from Finder
+
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
+        guard (info.draggingSource as? NSTableView) !== table,
+              info.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        else { return [] }
+        if dropOperation == .on, row < rows.count, rows[row].isDirectory {
+            return .copy
+        }
+        tableView.setDropRow(-1, dropOperation: .on)
+        return .copy
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        guard let session = list?.session,
+              let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              !urls.isEmpty else { return false }
+        let folder = row >= 0 && row < rows.count && rows[row].isDirectory ? rows[row].path : nil
+        session.upload(urls, to: folder)
+        return true
+    }
+}
+
+/// Return opens, ⌘⌫ deletes.
+final class FileTableView: NSTableView {
+    weak var controller: FileTableController?
+
+    override func keyDown(with event: NSEvent) {
+        let keys = event.charactersIgnoringModifiers ?? ""
+        if keys == "\r" {
+            controller?.openSelection()
+        } else if event.modifierFlags.contains(.command), keys == "\u{7f}" {
+            controller?.deleteSelection()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+}
