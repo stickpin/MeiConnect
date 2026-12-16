@@ -12,6 +12,12 @@
 
    Both must be publicly readable. The order matters: once `latest.json` is there, installed copies
    look for the zip. Never change a zip after signing it; run the script again instead.
+5. Tag `v<version>`, push it, and create the GitHub release "MeiConnect <version>" with the
+   same zip attached. Its notes are the CHANGELOG section, starting with the download badge:
+
+   ```
+   [![Downloads for this release](https://img.shields.io/github/downloads/stickpin/MeiConnect/v<version>/total.svg)](https://github.com/stickpin/MeiConnect/releases/v<version>)
+   ```
 
 ## The signing key
 
