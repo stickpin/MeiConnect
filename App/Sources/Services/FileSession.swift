@@ -5,7 +5,27 @@ import Observation
 
 /// What to do when a file being copied already exists where it goes.
 enum ConflictChoice {
-    case replace, replaceAll, keepBoth, skip
+    case replace, keepBoth, skip, stop
+}
+
+/// What the overwrite question shows about each of the two files.
+struct FileFacts {
+    var size: Int64?
+    var modified: Date?
+    var isFolder = false
+
+    var text: String {
+        var parts: [String] = []
+        if isFolder { parts.append("folder") } else if let size { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
+        if let modified { parts.append(modified.formatted(date: .abbreviated, time: .shortened)) }
+        return parts.joined(separator: " · ")
+    }
+
+    static func local(_ url: URL) -> FileFacts {
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey])
+        return FileFacts(size: values?.fileSize.map(Int64.init), modified: values?.contentModificationDate,
+                         isFolder: values?.isDirectory == true)
+    }
 }
 
 /// One copy shown in the transfer list: a file or a folder with everything in it.
@@ -339,11 +359,11 @@ final class FileSession {
     /// Copies files and folders from this Mac into a server folder.
     func upload(_ urls: [URL], to folder: String? = nil) {
         let folder = folder ?? path
-        let batch = Batch()
+        let batch = Batch(mayHaveMore: urls.count > 1 || urls.contains { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true })
         for url in urls {
             let transfer = FileTransfer(name: url.lastPathComponent, direction: .upload, destination: folder)
             transfer.total = Self.localSize(url)
-            enqueue(transfer) { session, client in
+            enqueue(transfer, batch: batch) { session, client in
                 try await session.upload(url, into: folder, client: client, transfer: transfer, batch: batch)
                 if folder == session.path { await session.load(session.path) }
             }
@@ -353,11 +373,11 @@ final class FileSession {
     /// Copies server files and folders into a folder on this Mac.
     /// - Parameter finished: called once for each entry, with nil or what went wrong.
     func download(_ list: [SFTPEntry], to folder: URL, finished: ((Error?) -> Void)? = nil) {
-        let batch = Batch()
+        let batch = Batch(mayHaveMore: list.count > 1 || list.contains(where: \.isDirectory))
         for entry in list {
             let transfer = FileTransfer(name: entry.name, direction: .download, destination: folder.path)
             transfer.total = Int64(entry.isDirectory ? 0 : entry.size ?? 0)
-            enqueue(transfer, finished: finished) { session, client in
+            enqueue(transfer, batch: batch, finished: finished) { session, client in
                 if entry.isDirectory { transfer.total = try await session.remoteSize(entry.path, client: client) }
                 try await session.download(entry, into: folder, client: client, transfer: transfer, batch: batch)
             }
@@ -368,18 +388,24 @@ final class FileSession {
         transfers.removeAll(where: \.isFinished)
     }
 
-    /// One drop or one Upload…: Replace All lasts until it is done.
+    /// One drop or one copy command: "Do this for all remaining files" and Stop Copying last until it is done.
     private final class Batch {
-        var replacesAll = false
+        /// Whether more than one file may be asked about.
+        let mayHaveMore: Bool
+        var standing: ConflictChoice?
+        var isStopped = false
+
+        init(mayHaveMore: Bool) { self.mayHaveMore = mayHaveMore }
     }
 
-    private func enqueue(_ transfer: FileTransfer, finished: ((Error?) -> Void)? = nil,
+    private func enqueue(_ transfer: FileTransfer, batch: Batch, finished: ((Error?) -> Void)? = nil,
                          _ work: @escaping (FileSession, SFTPClient) async throws -> Void) {
         transfers.append(transfer)
         let previous = queueTail
         queueTail = Task { [weak self] in
             await previous?.value
             guard let self else { return }
+            if batch.isStopped, transfer.state == .waiting { transfer.state = .cancelled }
             guard transfer.state == .waiting else { return finished?(CancellationError()) ?? () }
             guard let client = self.client else {
                 transfer.state = .failed("Not connected.")
@@ -408,7 +434,9 @@ final class FileSession {
         if values.isDirectory == true {
             // Folders merge; only files inside are asked about.
             if let existing, !existing.isDirectory {
-                switch await choose(for: url.lastPathComponent, in: folder, batch: batch) {
+                switch try await choose(for: url.lastPathComponent, in: folder, batch: batch, isUpload: true,
+                                        there: FileFacts(size: existing.size.map(Int64.init), modified: existing.modified),
+                                        incoming: .local(url)) {
                 case .skip: return skipped(transfer)
                 case .keepBoth: target = try await freeRemoteName(url.lastPathComponent, in: folder, client: client)
                 default: try await client.removeFile(target)
@@ -426,7 +454,9 @@ final class FileSession {
             if existing.isDirectory {
                 throw SFTPError(code: 4, message: "A folder named “\(url.lastPathComponent)” already exists in \(folder).")
             }
-            switch await choose(for: url.lastPathComponent, in: folder, batch: batch) {
+            switch try await choose(for: url.lastPathComponent, in: folder, batch: batch, isUpload: true,
+                                    there: FileFacts(size: existing.size.map(Int64.init), modified: existing.modified),
+                                    incoming: .local(url)) {
             case .skip: return skipped(transfer)
             case .keepBoth: target = try await freeRemoteName(url.lastPathComponent, in: folder, client: client)
             default: break
@@ -451,7 +481,8 @@ final class FileSession {
         let exists = files.fileExists(atPath: target.path, isDirectory: &isFolder)
         if entry.isDirectory {
             if exists, !isFolder.boolValue {
-                switch await choose(for: entry.name, in: folder.path, batch: batch) {
+                switch try await choose(for: entry.name, in: folder.path, batch: batch, isUpload: false,
+                                        there: .local(target), incoming: FileFacts(modified: entry.modified, isFolder: true)) {
                 case .skip: return skipped(transfer)
                 case .keepBoth: target = Self.freeLocalName(entry.name, in: folder)
                 default: try files.removeItem(at: target)
@@ -469,7 +500,8 @@ final class FileSession {
                 throw CocoaError(.fileWriteFileExists, userInfo: [NSLocalizedDescriptionKey:
                     "A folder named “\(entry.name)” already exists in \(folder.path)."])
             }
-            switch await choose(for: entry.name, in: folder.path, batch: batch) {
+            switch try await choose(for: entry.name, in: folder.path, batch: batch, isUpload: false,
+                                    there: .local(target), incoming: FileFacts(size: entry.size.map(Int64.init), modified: entry.modified)) {
             case .skip: return skipped(transfer)
             case .keepBoth: target = Self.freeLocalName(entry.name, in: folder)
             default: break
@@ -499,22 +531,41 @@ final class FileSession {
         if transfer.state == .running, transfer.progress.done == 0 { transfer.state = .skipped }
     }
 
-    private func choose(for name: String, in folder: String, batch: Batch) async -> ConflictChoice {
-        if batch.replacesAll { return .replace }
-        let choice = await askConflict(name: name, folder: folder)
-        if choice == .replaceAll { batch.replacesAll = true }
+    /// Asks what to do with a file that exists where a copy goes. Stop Copying throws `CancellationError`.
+    private func choose(for name: String, in folder: String, batch: Batch, isUpload: Bool,
+                        there: FileFacts, incoming: FileFacts) async throws -> ConflictChoice {
+        if batch.isStopped { throw CancellationError() }
+        if let standing = batch.standing { return standing }
+        let (choice, forAll) = await askConflict(name: name, folder: folder, batch: batch, isUpload: isUpload,
+                                                 there: there, incoming: incoming)
+        if choice == .stop {
+            batch.isStopped = true
+            throw CancellationError()
+        }
+        if forAll { batch.standing = choice }
         return choice
     }
 
-    private func askConflict(name: String, folder: String) async -> ConflictChoice {
+    private func askConflict(name: String, folder: String, batch: Batch, isUpload: Bool,
+                             there: FileFacts, incoming: FileFacts) async -> (ConflictChoice, Bool) {
         let alert = NSAlert()
-        alert.messageText = "“\(name)” already exists in “\((folder as NSString).lastPathComponent.isEmpty ? folder : (folder as NSString).lastPathComponent)”."
-        alert.informativeText = "Do you want to replace it?"
+        let folderName = (folder as NSString).lastPathComponent
+        alert.messageText = "“\(name)” already exists in “\(folderName.isEmpty ? folder : folderName)”."
+        var thereText = there.text, incomingText = incoming.text
+        if let a = there.modified, let b = incoming.modified, a != b {
+            if a > b { thereText += "  (newer)" } else { incomingText += "  (newer)" }
+        }
+        alert.informativeText = "Do you want to replace it?\n\n\(isUpload ? "On the server" : "On this Mac"): \(thereText)\nCopying: \(incomingText)"
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Replace")
-        alert.addButton(withTitle: "Replace All")
         alert.addButton(withTitle: "Keep Both")
         alert.addButton(withTitle: "Skip").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "Stop Copying")
+        if batch.mayHaveMore {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "Do this for all remaining files"
+            alert.suppressionButton?.state = .off
+        }
         let response: NSApplication.ModalResponse
         if let window, window.attachedSheet == nil {
             response = await withCheckedContinuation { continuation in
@@ -523,11 +574,12 @@ final class FileSession {
         } else {
             response = alert.runModal()
         }
+        let forAll = alert.suppressionButton?.state == .on
         switch response {
-        case .alertFirstButtonReturn: return .replace
-        case .alertSecondButtonReturn: return .replaceAll
-        case .alertThirdButtonReturn: return .keepBoth
-        default: return .skip
+        case .alertFirstButtonReturn: return (.replace, forAll)
+        case .alertSecondButtonReturn: return (.keepBoth, forAll)
+        case .alertThirdButtonReturn: return (.skip, forAll)
+        default: return (.stop, false)
         }
     }
 
