@@ -2,7 +2,7 @@
 
 Each section is also the release note that the app shows for an update.
 
-## Next
+## 1.3
 
 - SFTP connections open a file browser: folders with size, date and permissions, back, up, home and a path you can type. Drop files from Finder to upload them, drag them out to download them, or use Upload… and Download…. New folder, rename and delete too, and a transfer list with progress and Stop.
 - When a file already exists, MeiConnect asks: Replace, Replace All, Keep Both or Skip.
