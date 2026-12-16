@@ -55,10 +55,8 @@ final class SessionStore {
     private var tunnelRuns: [UUID: TunnelRun] = [:]
     private var rdpSessions: [UUID: RDPSession] = [:]
     private var fileSessions: [UUID: FileSession] = [:]
-    /// File panels beside terminals, by the terminal's tab.
-    private var panelSessions: [UUID: FileSession] = [:]
-    /// Terminal tabs that show their file panel.
-    private(set) var filesPanelTabs: Set<UUID> = []
+    /// The Mac side of each files tab.
+    private var localPanes: [UUID: LocalFiles] = [:]
     /// The folder each terminal is in, when its shell says so.
     @ObservationIgnored private var terminalDirectories: [UUID: String] = [:]
 
@@ -68,7 +66,6 @@ final class SessionStore {
             self?.rdpSessions.values.forEach { $0.stop() }
             MainActor.assumeIsolated {
                 self?.fileSessions.values.forEach { $0.stop() }
-                self?.panelSessions.values.forEach { $0.stop() }
             }
             SecretServer.shared.stop()
         }
@@ -200,6 +197,9 @@ final class SessionStore {
     func openFiles(item: Item, in document: MeiDocument) throws {
         let command = SecretServer.shared.prepare(
             try TerminalCommandBuilder.build(item: item, in: document, options: launchOptions, sftp: true), in: document)
+        // Beside the connection's terminal, starting in its folder when the shell said which.
+        let terminal = tabs.lastIndex(where: { $0.kind == .terminal && $0.itemID == item.id })
+        let start = terminal.flatMap { terminalDirectories[tabs[$0].id] }
         // Like a tunnel: an open browser is shown again, an ended one connects anew.
         let id: UUID
         if let existing = tabs.first(where: { $0.kind == .files && $0.itemID == item.id }) {
@@ -207,14 +207,20 @@ final class SessionStore {
             if MainActor.assumeIsolated({ fileSessions[existing.id]?.isRunning == true }) { return }
             id = existing.id
         } else {
-            var tab = SessionTab(title: item.name, type: .sftp, kind: .files)
+            var tab = SessionTab(title: item.type == .sftp ? item.name : "\(item.name) — Files", type: .sftp, kind: .files)
             tab.itemID = item.id
-            addTab(tab)
+            if let terminal {
+                tabs.insert(tab, at: terminal + 1)
+                activeTabID = tab.id
+            } else {
+                addTab(tab)
+            }
             id = tab.id
         }
         MainActor.assumeIsolated {
             fileSessions[id]?.stop()
-            let session = FileSession(title: item.name, command: command)
+            if localPanes[id] == nil { localPanes[id] = LocalFiles(rememberingFor: item.id) }
+            let session = FileSession(title: item.name, command: command, startPath: start)
             session.onStateChange = { [weak self] running in
                 guard let self, let index = self.tabs.firstIndex(where: { $0.id == id }) else { return }
                 self.tabs[index].isRunning = running
@@ -228,30 +234,8 @@ final class SessionStore {
         fileSessions[id]
     }
 
-    /// Shows the file panel of a terminal tab, connecting it when it is not connected.
-    func showFilesPanel(_ tabID: UUID, item: Item, in document: MeiDocument) throws {
-        let isRunning = MainActor.assumeIsolated { panelSessions[tabID]?.isRunning == true }
-        if !isRunning {
-            let command = SecretServer.shared.prepare(
-                try TerminalCommandBuilder.build(item: item, in: document, options: launchOptions, sftp: true), in: document)
-            let start = terminalDirectories[tabID]
-            MainActor.assumeIsolated {
-                panelSessions[tabID]?.stop()
-                let session = FileSession(title: item.name, command: command, startPath: start)
-                panelSessions[tabID] = session
-                session.start()
-            }
-        }
-        filesPanelTabs.insert(tabID)
-    }
-
-    /// The panel stays connected while hidden, so that it opens again at once.
-    func hideFilesPanel(_ tabID: UUID) {
-        filesPanelTabs.remove(tabID)
-    }
-
-    func panelSession(for tabID: UUID) -> FileSession? {
-        filesPanelTabs.contains(tabID) ? panelSessions[tabID] : nil
+    func localPane(for id: UUID) -> LocalFiles? {
+        localPanes[id]
     }
 
     fileprivate func directoryChanged(_ tabID: UUID, to directory: String?) {
@@ -309,8 +293,7 @@ final class SessionStore {
         tunnelRuns.removeValue(forKey: id)?.stop()
         rdpSessions.removeValue(forKey: id)?.stop()
         if let files = fileSessions.removeValue(forKey: id) { MainActor.assumeIsolated { files.stop() } }
-        if let panel = panelSessions.removeValue(forKey: id) { MainActor.assumeIsolated { panel.stop() } }
-        filesPanelTabs.remove(id)
+        localPanes[id] = nil
         terminalDirectories[id] = nil
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs.remove(at: index)

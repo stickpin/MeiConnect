@@ -4,9 +4,10 @@ Each section is also the release note that the app shows for an update.
 
 ## 1.3
 
-- SFTP connections open a file browser: folders with size, date and permissions, back, up, home and a path you can type. Drop files from Finder to upload them, drag them out to download them, or use Upload… and Download…. New folder, rename and delete too, and a transfer list with progress and Stop.
+- SFTP connections open a files tab: this Mac on the left, the server on the right, with a divider you can drag. Each side has folders with size, date and permissions, back, forward, up, home and a path you can type.
+- Drag files from one side to the other to upload or download them, or use the arrow button or the right-click menu. Dragging to and from Finder works too. New folder, rename and delete on both sides (on this Mac into the Trash), and a transfer list with progress and Stop.
 - When a file already exists, MeiConnect asks: Replace, Replace All, Keep Both or Skip.
-- Right-click an SSH connection and choose Connect using SFTP (⇧⌘F): with its terminal open, the files appear beside it, starting in the terminal's folder when the shell tells it; otherwise in a tab of their own. In an SSH tab, the Files button shows and hides them.
+- Right-click an SSH connection and choose Connect using SFTP (⇧⌘F), or use the Files button in its tab: the files open in a tab next to the terminal, on the server starting in the terminal's folder when the shell tells it. This Mac starts in the folder last used for that connection.
 - Login, key, jump host and AWS SSM work for files as they do for the terminal.
 
 ## 1.2.2

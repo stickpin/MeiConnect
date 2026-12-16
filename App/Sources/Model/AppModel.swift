@@ -390,21 +390,22 @@ final class AppModel {
 }
 
 extension AppModel {
-    /// The server's files for an SSH or SFTP connection: beside its open terminal, or in a tab of their own.
+    /// The server's files for an SSH or SFTP connection, in a tab beside its terminal.
     func connectUsingSFTP(_ ref: NodeRef?) {
         guard let ref, let itemID = ref.itemID, let open = document(id: ref.documentID),
               let item = open.document.item(withID: itemID) else { return }
         if item.type == .sftp { return connect(ref) }
         guard item.type == .ssh else { return }
-        if let tab = sessions.tabs.first(where: { $0.kind == .terminal && $0.itemID == itemID && $0.isRunning }) {
-            sessions.activeTabID = tab.id
-            return showFilesPanel(tab.id)
-        }
         do {
             try sessions.openFiles(item: item, in: open.document)
         } catch {
             alertMessage = "\(item.name): \(error.localizedDescription)"
         }
+    }
+
+    func connectUsingSFTP(itemID: String?) {
+        guard let itemID, let open = documents.first(where: { $0.document.item(withID: itemID) != nil }) else { return }
+        connectUsingSFTP(NodeRef(documentID: open.id, itemID: itemID))
     }
 
     /// Whether the selected item is an SSH or SFTP connection.
@@ -414,29 +415,9 @@ extension AppModel {
         return type == .ssh || type == .sftp
     }
 
-    /// The terminal tab whose file panel ⇧⌘F shows or hides.
-    var filesPanelTab: SessionTab? {
-        sessions.activeTab.flatMap { $0.kind == .terminal && $0.type == .ssh && $0.isRunning ? $0 : nil }
-    }
-
-    func toggleFilesPanel(_ tabID: UUID) {
-        if sessions.filesPanelTabs.contains(tabID) {
-            sessions.hideFilesPanel(tabID)
-        } else {
-            showFilesPanel(tabID)
-        }
-    }
-
-    /// Also reconnects a panel whose connection ended.
-    func showFilesPanel(_ tabID: UUID) {
-        guard let itemID = sessions.tabs.first(where: { $0.id == tabID })?.itemID,
-              let open = documents.first(where: { $0.document.item(withID: itemID) != nil }),
-              let item = open.document.item(withID: itemID) else { return }
-        do {
-            try sessions.showFilesPanel(tabID, item: item, in: open.document)
-        } catch {
-            alertMessage = "\(item.name): \(error.localizedDescription)"
-        }
+    /// The SSH terminal on show, whose files ⇧⌘F and the Files button open.
+    var filesTerminalTab: SessionTab? {
+        sessions.activeTab.flatMap { $0.kind == .terminal && $0.type == .ssh ? $0 : nil }
     }
 }
 

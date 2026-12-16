@@ -33,15 +33,7 @@ struct SessionAreaView: View {
         switch tab.kind {
         case .terminal:
             if let view = model.sessions.terminalView(for: tab.id) {
-                HSplitView {
-                    TerminalHost(view: view, isActive: tab.id == model.sessions.activeTabID)
-                        .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
-                    if let files = model.sessions.panelSession(for: tab.id) {
-                        FileBrowserView(session: files, onReconnect: { model.showFilesPanel(tab.id) })
-                            .id(ObjectIdentifier(files))
-                            .frame(minWidth: 340, idealWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
+                TerminalHost(view: view, isActive: tab.id == model.sessions.activeTabID)
             }
         case .dashboard(let documentID, let folderID):
             DashboardView(documentID: documentID, folderID: folderID)
@@ -64,8 +56,8 @@ struct SessionAreaView: View {
                     .id(ObjectIdentifier(session))
             }
         case .files:
-            if let session = model.sessions.fileSession(for: tab.id) {
-                FileBrowserView(session: session, onReconnect: { model.connectItem(id: tab.itemID) })
+            if let session = model.sessions.fileSession(for: tab.id), let local = model.sessions.localPane(for: tab.id) {
+                FilesTabView(session: session, local: local, onReconnect: { model.connectUsingSFTP(itemID: tab.itemID) })
                     .id(ObjectIdentifier(session))
             }
         case .tunnel:
@@ -173,16 +165,15 @@ struct TabStrip: View {
                     }
                 }
             }
-            if let tab = model.filesPanelTab {
-                let isShown = sessions.filesPanelTabs.contains(tab.id)
-                Button { model.toggleFilesPanel(tab.id) } label: {
-                    Label("Files", systemImage: isShown ? "folder.fill" : "folder")
+            if let tab = model.filesTerminalTab {
+                Button { model.connectUsingSFTP(itemID: tab.itemID) } label: {
+                    Label("Files", systemImage: "folder")
                         .font(.system(size: 12))
                 }
                 .buttonStyle(.borderless)
-                .foregroundStyle(isShown ? Color.accentColor : Color.secondary)
+                .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
-                .help(isShown ? "Hide the server's files (⇧⌘F)" : "Show the server's files beside the terminal (⇧⌘F)")
+                .help("Open this server's files in a tab (⇧⌘F)")
             }
         }
         .frame(height: 26)
