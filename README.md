@@ -258,7 +258,7 @@ View > Navigation Panel has three modes:
   It stays open until you open a connection, edit something or click beside it.
 - **Hide:** it stays away until you bring it back.
 
-The tabs sit in the title bar row, beside the panel. ⌥⌘T hides the toolbar buttons at the right end of that row. Connections that are open have a filled icon and an eject
+The tabs sit in the title bar row, beside the panel. Drag a tab to put it somewhere else in the row; right-click it for the same menu as its connection in the panel, and to close tabs. ⌥⌘T hides the toolbar buttons at the right end of that row. Connections that are open have a filled icon and an eject
 button that disconnects them.
 
 ## Keyboard shortcuts

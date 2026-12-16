@@ -154,6 +154,7 @@ struct TunnelSessionView: View {
 struct TabStrip: View {
     @Environment(AppModel.self) private var model
     @State private var tabsWidth: CGFloat = 0
+    @State private var dragging: UUID?
 
     var body: some View {
         let sessions = model.sessions
@@ -162,8 +163,15 @@ struct TabStrip: View {
                 HStack(spacing: 0) {
                     ForEach(sessions.tabs) { tab in
                         TabButton(tab: tab, isActive: tab.id == sessions.activeTabID,
-                                  onSelect: { sessions.activeTabID = tab.id },
+                                  onSelect: { dragging = nil; sessions.activeTabID = tab.id },
                                   onClose: { model.closeTab(tab.id) })
+                            .overlay(RightClickMenu { model.tabMenu(tab) })
+                            // Drag a tab along the row to put it somewhere else.
+                            .onDrag {
+                                dragging = tab.id
+                                return NSItemProvider(object: tab.id.uuidString as NSString)
+                            }
+                            .onDrop(of: [.text], delegate: TabDropDelegate(target: tab.id, dragging: $dragging, sessions: sessions))
                         Divider()
                     }
                 }
@@ -195,6 +203,55 @@ struct TabStrip: View {
         .frame(maxWidth: .infinity)
         .background(Color(nsColor: .underPageBackgroundColor))
     }
+}
+
+/// Moves the dragged tab to where the pointer is, while it moves.
+private struct TabDropDelegate: DropDelegate {
+    let target: UUID
+    @Binding var dragging: UUID?
+    let sessions: SessionStore
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging, dragging != target else { return }
+        withAnimation(.easeOut(duration: 0.15)) { sessions.moveTab(dragging, to: target) }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
+    }
+
+    func dropExited(info: DropInfo) {}
+}
+
+/// Shows a menu on a right click or Control-click; other clicks go through to the view below.
+struct RightClickMenu: NSViewRepresentable {
+    let items: () -> [NSMenuItem]
+
+    final class MenuView: NSView {
+        var items: () -> [NSMenuItem] = { [] }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent else { return nil }
+            let isMenuClick = event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+            return isMenuClick ? super.hitTest(point) : nil
+        }
+
+        override func rightMouseDown(with event: NSEvent) { show(event) }
+        override func mouseDown(with event: NSEvent) { show(event) }
+
+        private func show(_ event: NSEvent) {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            menu.items = items()
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+        }
+    }
+
+    func makeNSView(context: Context) -> MenuView { MenuView() }
+    func updateNSView(_ view: MenuView, context: Context) { view.items = items }
 }
 
 private struct TabsWidthKey: PreferenceKey {

@@ -285,6 +285,14 @@ final class SessionStore {
         activeTabID = tab.id
     }
 
+    /// Puts a tab where another one is, when tabs are dragged into a new order.
+    func moveTab(_ id: UUID, to target: UUID) {
+        guard id != target, let from = tabs.firstIndex(where: { $0.id == id }),
+              let to = tabs.firstIndex(where: { $0.id == target }) else { return }
+        let tab = tabs.remove(at: from)
+        tabs.insert(tab, at: to)
+    }
+
     func close(_ id: UUID) {
         if let view = terminals.removeValue(forKey: id) {
             view.terminate()

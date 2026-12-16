@@ -140,43 +140,11 @@ struct SidebarView: View {
                         ActionMenuItem("Close Document") { model.close(documentID: open.id) }]
     }
 
-    private func itemMenu(_ ref: NodeRef) -> [NSMenuItem] {
-        var items: [NSMenuItem] = [ActionMenuItem("Connect") { model.connect(ref) }]
-        if let itemID = ref.itemID, model.document(id: ref.documentID)?.document.item(withID: itemID)?.type == .ssh {
-            let files = ActionMenuItem("Connect using SFTP") { model.connectUsingSFTP(ref) }
-            files.keyEquivalent = "f"
-            files.keyEquivalentModifierMask = [.command, .shift]
-            items.append(files)
-        }
-        if let itemID = ref.itemID, model.sessions.connectedItemIDs.contains(itemID) {
-            items.append(ActionMenuItem("Disconnect") { model.sessions.disconnect(itemID: itemID) })
-        }
-        items += [ActionMenuItem("Edit…") { model.beginEdit(ref) }, ActionMenuItem("Duplicate") { model.duplicate(ref) }]
-        let others = model.documents.filter { $0.id != ref.documentID }
-        if !others.isEmpty {
-            for copy in [false, true] {
-                items.append(submenu(copy ? "Copy to Document" : "Move to Document", others.map { other in
-                    ActionMenuItem(other.document.name) { model.transfer(ref, to: other.id, copy: copy) }
-                }))
-            }
-        }
-        return items + [submenu("New", newItems(near: ref)), .separator(), ActionMenuItem("Delete") { model.delete(ref) }]
-    }
+    private func itemMenu(_ ref: NodeRef) -> [NSMenuItem] { model.connectionMenu(ref) }
 
-    /// The same as `NewItemMenu`.
-    private func newItems(near ref: NodeRef?) -> [NSMenuItem] {
-        func item(_ title: String, _ type: ItemType) -> NSMenuItem { ActionMenuItem(title) { model.beginNewItem(type, near: ref) } }
-        return [item("SSH Connection", .ssh), item("RDP Connection", .rdp), item("SFTP Connection", .sftp), item("Tunnel", .tunnel),
-                .separator(), item("Folder", .folder)]
-    }
+    private func newItems(near ref: NodeRef?) -> [NSMenuItem] { model.newItemsMenu(near: ref) }
 
-    private func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.submenu = NSMenu()
-        item.submenu?.autoenablesItems = false
-        item.submenu?.items = items
-        return item
-    }
+    private func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem { AppModel.submenu(title, items) }
 
     private var bottomBar: some View {
         HStack(spacing: 14) {
