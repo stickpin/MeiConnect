@@ -42,7 +42,7 @@ public struct RDPPlan: Hashable, Sendable {
             plan.helper = sshHelper(jump: jump, host: host, port: port, localPort: localPort,
                                     credential: credential, options: options)
         case .ssm:
-            guard let target = nonEmpty(transport.target) ?? host else { throw CommandError.missingSSMTarget }
+            guard let target = nonEmpty(transport.target) else { throw CommandError.missingSSMTarget }
             // Without a host, or with the instance's own id as host, the instance is the server.
             let destination = host.flatMap { $0 == target ? nil : $0 } ?? "localhost"
             plan.serverName = host ?? target

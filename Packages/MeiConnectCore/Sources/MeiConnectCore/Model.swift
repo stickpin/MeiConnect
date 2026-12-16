@@ -511,3 +511,12 @@ public struct Credential: Codable, Hashable, Identifiable, Sendable {
         try c.encodeIfPresent(passphraseRef, forKey: .passphraseRef)
     }
 }
+
+extension Item {
+    /// Whether connecting starts an AWS SSM session, which needs a target instance, an access key and a region.
+    public func needsSSMTarget(with transport: Transport?) -> Bool {
+        guard type.isConnection else { return false }
+        if type == .tunnel { return tunnel?.usesSSMPortForwarding == true || transport?.kind == .ssm }
+        return transport?.kind == .ssm
+    }
+}

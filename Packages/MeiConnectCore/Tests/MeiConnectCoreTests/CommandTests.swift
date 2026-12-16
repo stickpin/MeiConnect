@@ -203,4 +203,43 @@ final class CommandTests: XCTestCase {
         XCTAssertEqual(cmd.shellLine, "env 'K=v v' /usr/bin/ssh 'a b'")
         XCTAssertEqual(cmd.processEnvironment(base: ["PATH": "/usr/bin"]), ["PATH": "/usr/bin", "K": "v v"])
     }
+
+    func testSSMHostBecomesTargetOnce() throws {
+        func item(_ id: String, _ type: ItemType, host: String?, transport: Transport? = nil) -> Item {
+            var item = Item(type: type, name: id, host: host)
+            item.id = id
+            item.settings.transport = transport
+            if type == .tunnel { item.tunnel = TunnelSpec(mode: .sshLocal) }
+            return item
+        }
+        var folder = Item(type: .folder, name: "AWS", children: [
+            item("inherits", .ssh, host: "i-0aaa"),
+            item("rdp", .rdp, host: "i-0bbb"),
+            item("own", .ssh, host: "i-0ccc", transport: Transport(kind: .ssm, target: "i-0ddd")),
+            item("empty", .ssh, host: nil),
+        ])
+        folder.settings.transport = Transport(kind: .ssm, ssmMode: .ssh)
+        var document = MeiDocument(name: "T")
+        document.items = [folder, item("direct", .ssh, host: "web"), item("tunnel", .tunnel, host: "web")]
+
+        XCTAssertEqual(document.copySSMHostsToTargets(), 2)
+        XCTAssertEqual(document.item(withID: "inherits")?.settings.transport, Transport(kind: .ssm, target: "i-0aaa", ssmMode: .ssh))
+        XCTAssertEqual(document.item(withID: "own")?.settings.transport?.target, "i-0ddd")
+        XCTAssertNil(document.item(withID: "direct")?.settings.transport)
+        XCTAssertEqual(document.copySSMHostsToTargets(), 0)
+        // Remote Desktop still goes to the instance itself.
+        let plan = try RDPPlan.build(item: document.item(withID: "rdp")!, in: try withKey(document), localPort: 40000)
+        XCTAssertEqual(plan.serverName, "i-0bbb")
+        XCTAssertEqual(plan.helper.flatMap { SSMSession.parse($0.arguments) }?.session.documentName, "AWS-StartPortForwardingSession")
+        XCTAssertThrowsError(try TerminalCommandBuilder.build(item: document.item(withID: "empty")!, in: try withKey(document))) {
+            XCTAssertEqual($0 as? CommandError, .missingSSMTarget)
+        }
+    }
+
+    private func withKey(_ document: MeiDocument) throws -> MeiDocument {
+        var document = document
+        document.awsKeys = [AWSKey(id: "k", name: "k", accessKeyID: "AKIA", secretRef: "s", region: "eu-central-1")]
+        document.settings.aws = AWSSettings(key: "k")
+        return document
+    }
 }

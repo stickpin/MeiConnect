@@ -173,6 +173,29 @@ public struct MeiDocument: Codable, Hashable, Identifiable, Sendable {
         credentials.removeAll { moving[$0.id] != nil }
     }
 
+    /// Connections over AWS SSM used to take the instance from Host when Target instance was empty.
+    /// Writes it into Target instance; for Remote Desktop, a Host equal to the target still means the instance itself.
+    /// - Returns: how many connections changed.
+    @discardableResult
+    public mutating func copySSMHostsToTargets() -> Int {
+        var changes: [(String, Transport)] = []
+        for item in allConnections {
+            guard let host = item.host?.trimmingCharacters(in: .whitespaces), !host.isEmpty else { continue }
+            let transport = effectiveSettings(for: item.id).transport
+            guard item.needsSSMTarget(with: transport), (transport?.target ?? "").trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            var own = transport ?? Transport(kind: item.type == .tunnel ? .direct : .ssm)
+            own.target = host
+            changes.append((item.id, own))
+        }
+        for (id, transport) in changes {
+            _ = Self.modify(&items, id: id) { item in
+                item.settings.transport = transport
+                return true
+            }
+        }
+        return changes.count
+    }
+
     /// The settings that apply to an item once everything it inherits is filled in.
     public func effectiveSettings(for id: String) -> Settings {
         guard let path = path(to: id) else { return settings }

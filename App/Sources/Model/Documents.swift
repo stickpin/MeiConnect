@@ -109,6 +109,9 @@ extension AppModel {
         }
         documents.append(open)
         sortDocuments()
+        // Once: AWS SSM connections that kept their instance in Host.
+        var document = open.document
+        if document.copySSMHostsToTargets() > 0 { mutate(open.id) { $0 = document } }
     }
 
     /// Opens a file the user chose.

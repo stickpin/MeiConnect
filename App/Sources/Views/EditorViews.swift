@@ -60,6 +60,22 @@ enum TransportChoice: String, CaseIterable, Identifiable {
 
 // MARK: - Item editor
 
+/// The fields of the item editor that can be required.
+enum EditorField: Hashable {
+    case name, host, jumpHost, target, region
+}
+
+extension View {
+    /// A red frame around a required field that is still empty.
+    func missing(_ isMissing: Bool) -> some View {
+        overlay {
+            if isMissing {
+                RoundedRectangle(cornerRadius: 5).stroke(Color.red, lineWidth: 1.5).padding(-4).allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 struct ItemEditorView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -74,6 +90,9 @@ struct ItemEditorView: View {
     @State private var startLogin: LoginDraft?
     @State private var changedLogin: LoginDraft?
     @State private var keychainError: String?
+    @FocusState private var focus: EditorField?
+    /// Fields that were left, or all of them once the note about a missing one was clicked.
+    @State private var touched: Set<EditorField> = []
 
     init(ref: NodeRef, original: Item, isNew: Bool) {
         self.ref = ref
@@ -145,10 +164,12 @@ struct ItemEditorView: View {
 
             Form {
                 Section("General") {
-                    TextField("Name", text: $item.name)
-                    if item.type.isConnection {
-                        TextField("Host", text: $item.host.orEmpty,
-                                  prompt: Text(effectiveTransport?.kind == .ssm ? "optional with SSM" : "hostname or IP"))
+                    TextField("Name", text: $item.name, prompt: Text("required"))
+                        .focused($focus, equals: .name).missing(isMissing(.name))
+                    if item.type.isConnection, !needsSSMTarget || item.type == .rdp {
+                        TextField(needsSSMTarget ? "Computer behind the instance" : "Host", text: $item.host.orEmpty,
+                                  prompt: Text(needsSSMTarget ? "optional, the instance itself when empty" : "required, hostname or IP"))
+                            .focused($focus, equals: .host).missing(isMissing(.host))
                     }
                     TextField("Notes", text: $item.notes.orEmpty, axis: .vertical)
                         .lineLimit(1...3)
@@ -164,7 +185,8 @@ struct ItemEditorView: View {
 
                 // A folder's values are for the connections in it.
                 if item.type == .folder || item.usesAWS(with: effectiveTransport) {
-                    AWSSection(settings: $item.settings, documentID: ref.documentID, inherited: inherited.aws)
+                    AWSSection(settings: $item.settings, documentID: ref.documentID, inherited: inherited.aws,
+                               isRequired: item.type != .folder, focus: $focus, regionMissing: isMissing(.region))
                 }
 
                 if item.type == .rdp {
@@ -182,20 +204,30 @@ struct ItemEditorView: View {
             .formStyle(.grouped)
 
             HStack {
-                if let error = keychainError ?? validationError {
-                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                if let keychainError {
+                    Label(keychainError, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                } else if let problem = problems.first {
+                    Button {
+                        touched.formUnion(problems.compactMap(\.field))
+                        focus = problem.field
+                    } label: {
+                        Label(problem.text, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+                    .help(problem.field == nil ? "" : "Go to the field")
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(isNew ? "Create" : "Save") { save() }
                 .keyboardShortcut(.defaultAction)
-                .disabled(validationError != nil)
+                .disabled(!problems.isEmpty)
             }
             .padding()
         }
         .resizableWindow("itemEditor", min: CGSize(width: 780, height: 560), first: CGSize(width: 840, height: 740))
         .onAppear { startLogin = firstLogin }
+        .onChange(of: focus) { old, _ in if let old { touched.insert(old) } }
     }
 
     private var transportChoice: Binding<TransportChoice> {
@@ -243,9 +275,11 @@ struct ItemEditorView: View {
             case .direct:
                 EmptyView()
             case .sshJump:
-                TextField("Jump host", text: transportBinding(\.jumpHost).orEmpty, prompt: Text("user@bastion:22"))
+                TextField("Jump host", text: transportBinding(\.jumpHost).orEmpty,
+                          prompt: prompt(inherited.transport?.jumpHost, fallback: item.type == .folder ? "user@bastion:22" : "required, such as user@bastion:22"))
+                    .focused($focus, equals: .jumpHost).missing(isMissing(.jumpHost))
             case .ssm:
-                TextField("Target instance", text: transportBinding(\.target).orEmpty, prompt: Text("i-0123456789abcdef0"))
+                targetField
                 if item.type == .ssh || item.type == .folder {
                     Picker("SSM mode", selection: transportBinding(\.ssmMode)) {
                         Text("SSH over SSM").tag(Optional(SSMMode.ssh))
@@ -256,7 +290,21 @@ struct ItemEditorView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            // AWS SSM port forwarding needs the instance whatever the tunnel's transport is.
+            if effectiveTransport?.kind != .ssm, needsSSMTarget { targetField }
         }
+    }
+
+    private var targetField: some View {
+        TextField("Target instance", text: transportBinding(\.target).orEmpty,
+                  prompt: prompt(inherited.transport?.target, fallback: item.type == .folder ? "such as i-0123456789abcdef0" : "required, such as i-0123456789abcdef0"))
+            .focused($focus, equals: .target).missing(isMissing(.target))
+    }
+
+    private var needsSSMTarget: Bool { item.needsSSMTarget(with: effectiveTransport) }
+
+    private func isMissing(_ field: EditorField) -> Bool {
+        touched.contains(field) && problems.contains { $0.field == field }
     }
 
     private var forwards: Binding<[PortForward]> {
@@ -400,9 +448,30 @@ struct ItemEditorView: View {
         )
     }
 
-    private var validationError: String? {
-        if item.name.trimmingCharacters(in: .whitespaces).isEmpty { return "Name is required" }
-        guard item.type.isConnection else { return nil }
+    /// What keeps the item from being saved, the first one is shown. Inherited values count.
+    private var problems: [(text: String, field: EditorField?)] {
+        func empty(_ text: String?) -> Bool { (text ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+        var list: [(text: String, field: EditorField?)] = []
+        if empty(item.name) { list.append(("Name is required", .name)) }
+        guard item.type.isConnection else { return list }
+        if let text = forwardProblem { list.append((text, nil)) }
+        if let port = item.settings.port, !(1...65535).contains(port) { list.append(("Port must be 1-65535", nil)) }
+        if case .saved(let id) = login.wrappedValue.choice, document?.credential(withID: id) == nil {
+            list.append(("Choose a credential under Login", nil))
+        }
+        if needsSSMTarget {
+            if empty(effectiveTransport?.target) { list.append(("Target instance is required", .target)) }
+            let key = document?.awsKey(withID: item.settings.awsKey ?? inherited.aws?.key)
+            if key == nil { list.append(("Choose an AWS access key under AWS", nil)) }
+            if empty(item.settings.awsRegion ?? inherited.aws?.region ?? key?.region) { list.append(("Region is required", .region)) }
+        } else {
+            if empty(item.host) { list.append(("Host is required", .host)) }
+            if effectiveTransport?.kind == .sshJump, empty(effectiveTransport?.jumpHost) { list.append(("Jump host is required", .jumpHost)) }
+        }
+        return list
+    }
+
+    private var forwardProblem: String? {
         if item.type == .tunnel, (item.forwards ?? []).isEmpty {
             return "Add at least one port to forward"
         }
@@ -418,13 +487,6 @@ struct ItemEditorView: View {
             if let dup = local.first(where: { port in local.filter { $0 == port }.count > 1 }) {
                 return "Source port \(dup) is used twice"
             }
-        }
-        let kind = effectiveTransport?.kind ?? .direct
-        if kind == .ssm {
-            let target = effectiveTransport?.target ?? item.host
-            if (target ?? "").isEmpty { return "SSM needs a target instance" }
-        } else if (item.host ?? "").isEmpty {
-            return "Host is required"
         }
         return nil
     }
@@ -498,6 +560,10 @@ struct AWSSection: View {
     @Binding var settings: ItemSettings
     let documentID: String
     let inherited: AWSSettings?
+    /// False for folders: the connections inside may set them.
+    var isRequired = false
+    var focus: FocusState<EditorField?>.Binding?
+    var regionMissing = false
     @State private var showsCredentials = false
 
     private var document: MeiDocument? { model.document(id: documentID)?.document }
@@ -514,12 +580,20 @@ struct AWSSection: View {
                 Button(keys.isEmpty ? "Add…" : "Edit…") { showsCredentials = true }
                     .help("The access keys are under Credentials")
             }
-            TextField("Region", text: $settings.awsRegion.orEmpty,
-                      prompt: Text(inherited?.region.map { "\($0) (inherited)" } ?? key?.region.map { "\($0) (from the access key)" } ?? "such as eu-central-1"))
+            regionField
+                .missing(regionMissing)
         }
         .sheet(isPresented: $showsCredentials) {
             CredentialsEditorView(documentID: documentID, start: .awsKey(key?.id ?? keys.first?.id))
         }
+    }
+
+    @ViewBuilder
+    private var regionField: some View {
+        let field = TextField("Region", text: $settings.awsRegion.orEmpty,
+                              prompt: Text(inherited?.region.map { "\($0) (inherited)" } ?? key?.region.map { "\($0) (from the access key)" }
+                                           ?? (isRequired ? "required, such as eu-central-1" : "such as eu-central-1")))
+        if let focus { field.focused(focus, equals: .region) } else { field }
     }
 }
 

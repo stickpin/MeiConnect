@@ -106,7 +106,7 @@ public enum TerminalCommandBuilder {
         let transport = settings.transport ?? .direct
 
         if !isTunnel, transport.kind == .ssm, (transport.ssmMode ?? .ssh) == .shell {
-            guard let target = nonEmpty(transport.target) ?? nonEmpty(item.host) else { throw CommandError.missingSSMTarget }
+            guard let target = nonEmpty(transport.target) else { throw CommandError.missingSSMTarget }
             return try SSMSession(target: target).command(document: document, aws: settings.aws, options: options)
         }
 
@@ -127,7 +127,7 @@ public enum TerminalCommandBuilder {
             if let port = settings.port, port != 22 { args += ["-p", String(port)] }
             if transport.kind == .sshJump, let jump = transport.jumpHost, !jump.isEmpty { args += ["-J", jump] }
         case .ssm:
-            guard let target = nonEmpty(transport.target) ?? nonEmpty(item.host) else { throw CommandError.missingSSMTarget }
+            guard let target = nonEmpty(transport.target) else { throw CommandError.missingSSMTarget }
             destinationHost = target
             if let port = settings.port, port != 22 { args += ["-p", String(port)] }
             // OpenSSH fills in %h and %p.
@@ -185,7 +185,7 @@ public enum TunnelCommandBuilder {
         let forwards = item.effectiveForwards
         guard !forwards.isEmpty else { throw CommandError.noForwards }
         let settings = document.effectiveSettings(for: item.id)
-        guard let target = nonEmpty(settings.transport?.target) ?? nonEmpty(item.host) else { throw CommandError.missingSSMTarget }
+        guard let target = nonEmpty(settings.transport?.target) else { throw CommandError.missingSSMTarget }
         return try forwards.map { forward in
             guard forward.location == .local else { throw CommandError.ssmForwardMustBeLocal(forward.sourcePort) }
             guard (1...65535).contains(forward.sourcePort),

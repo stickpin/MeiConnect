@@ -2,6 +2,11 @@
 
 Each section is also the release note that the app shows for an update.
 
+## Next
+
+- The connection editor saves only when the required fields are filled in: Host, the jump host, or for AWS SSM the target instance, an access key and a region. Values from the folder count. Empty required fields say "required", get a red frame, and the note next to Cancel takes you to the first one.
+- AWS SSM always uses Target instance. Connections that kept the instance in Host get it copied over once.
+
 ## 1.2.1
 
 - A stored password shows as dots, and the eye next to it shows it in clear text. This works for logins in connections and folders, credentials and AWS secret keys.
