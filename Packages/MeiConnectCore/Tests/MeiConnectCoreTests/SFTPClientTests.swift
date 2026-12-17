@@ -89,4 +89,18 @@ final class SFTPClientTests: XCTestCase {
         XCTAssertEqual(keepBothName(".env") { _ in false }, ".env 2")
         XCTAssertEqual(keepBothName("x.tar.gz") { _ in false }, "x.tar 2.gz")
     }
+
+    /// A new folder in a folder whose name has spaces: a file of the same name inside it does not exist yet.
+    func testSameNamedChildInFolderWithSpaces() async throws {
+        let root = try await client.realPath(folder.path)
+        let target = SFTPClient.join(root + "/untitled folder 2", "AdGuardHome")
+        try await client.makeDirectory(root + "/untitled folder 2")
+        let before = try await client.existing(target)
+        XCTAssertNil(before)
+        try await client.makeDirectory(target)
+        let child = try await client.existing(SFTPClient.join(target, "AdGuardHome"))
+        XCTAssertNil(child)
+        let made = try await client.existing(target)
+        XCTAssertEqual(made?.isDirectory, true)
+    }
 }
