@@ -297,9 +297,20 @@ private struct FileSettings: View {
 
 private struct TerminalSettings: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(SessionTerminalView.optionKeyDefault) private var optionAsMeta = SessionTerminalView.OptionAsMeta.off.rawValue
 
     var body: some View {
         @Bindable var sessions = model.sessions
+        Section {
+            Picker("Use Option as Meta key", selection: $optionAsMeta) {
+                ForEach(SessionTerminalView.OptionAsMeta.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            }
+        } header: {
+            Text("Keyboard")
+        } footer: {
+            Text("Off: Option types characters such as @, € or [ as on your keyboard; ⌥← and ⌥→ still move by word. Meta sends Esc with the key instead, for Emacs and the like.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
         Section("Font") {
             Picker("Font", selection: $sessions.terminalFont.family) {
                 ForEach(families, id: \.self) { Text($0).tag($0) }

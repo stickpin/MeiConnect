@@ -321,6 +321,7 @@ final class SessionStore {
         var tab = SessionTab(title: item.name, type: .ssh, kind: .terminal)
         tab.itemID = item.id
         let view = SessionTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        _ = SessionTerminalView.optionMonitor
         view.font = terminalFont.nsFont
         view.getTerminal().setCursorStyle(.steadyBlock)
         view.fontSmoothing = false // Thin strokes on the dark background, like RoyalTSX.

@@ -49,6 +49,56 @@ struct TerminalFont: Equatable {
 /// The built-in terminal, with a cursor that never blinks. Programs may still change its
 /// shape; many reset it to the blinking default when they exit, so that is made steady too.
 final class SessionTerminalView: LocalProcessTerminalView {
+    /// Settings: which Option key sends Meta (Esc + key) instead of typing characters such as @ or € .
+    static let optionKeyDefault = "terminalOptionAsMeta"
+
+    enum OptionAsMeta: String, CaseIterable {
+        case off, left, both
+
+        var title: String {
+            switch self {
+            case .off: return "Off"
+            case .left: return "Left Option only"
+            case .both: return "Both Option keys"
+            }
+        }
+
+        static var current: OptionAsMeta {
+            UserDefaults.standard.string(forKey: optionKeyDefault).flatMap(OptionAsMeta.init) ?? .off
+        }
+    }
+
+    /// SwiftTerm's keyDown can't be overridden, so a key monitor sets the Option behaviour for each key first.
+    @MainActor static let optionMonitor: Any? = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        guard let view = event.window?.firstResponder as? SessionTerminalView else { return event }
+        return view.prepare(event) ? event : nil
+    }
+
+    /// Sets Meta for this key; returns false when the key was handled here.
+    private func prepare(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard flags.contains(.option), !flags.contains(.command) else { return true }
+        // Device bits of the left and right Option keys.
+        let isLeft = event.modifierFlags.rawValue & 0x20 != 0
+        let meta: Bool
+        switch OptionAsMeta.current {
+        case .off: meta = false
+        case .left: meta = isLeft
+        case .both: meta = true
+        }
+        optionAsMetaKey = meta
+        if !meta, flags == .option, let key = event.charactersIgnoringModifiers?.unicodeScalars.first.map({ Int($0.value) }) {
+            // Word moves and word delete, as in Terminal: these keys type no character anyway.
+            switch key {
+            case NSLeftArrowFunctionKey: send(txt: "\u{1b}b"); return false
+            case NSRightArrowFunctionKey: send(txt: "\u{1b}f"); return false
+            case 127: send(txt: "\u{1b}\u{7f}"); return false
+            default: break
+            }
+        }
+        return true
+    }
+
     override func cursorStyleChanged(source: Terminal, newStyle: CursorStyle) {
         let steady: CursorStyle
         switch newStyle {
