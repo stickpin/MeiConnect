@@ -2,6 +2,11 @@
 
 Each section is also the release note that the app shows for an update.
 
+## Unreleased
+
+- Tunnels: + and − below the ports of an open tunnel. + asks for a port (or takes a pasted line such as `45001:10.0.0.5:3389 # web`), − removes the selected ones. The change is saved in the connection and the tunnel reconnects.
+- Reconnect: when a session has ended but its tab is still open, Reconnect in the tab's and the connection's right-click menu starts it again in the same tab. In an ended terminal, Return does the same.
+
 ## 1.3.5
 
 - Terminal: Option now types characters as on your keyboard, so @ (⌥L on a German keyboard), €, [ ] { } | and ~ work. ⌥← and ⌥→ still move by word. Settings > Terminal > "Use Option as Meta key" brings back Meta for the left or both Option keys.

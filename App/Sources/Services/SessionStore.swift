@@ -187,6 +187,14 @@ final class SessionStore {
         run.start()
     }
 
+    /// Starts a tunnel tab again with the item's current ports, after they changed.
+    func restartTunnel(tabID id: UUID, item: Item, in document: MeiDocument) throws {
+        let commands = try TunnelCommandBuilder.build(item: item, in: document, options: launchOptions)
+            .map { SecretServer.shared.prepare($0, in: document) }
+        tunnelRuns[id]?.stop()
+        startTunnel(item: item, commands: commands, tabID: id)
+    }
+
     func tunnelRun(for id: UUID) -> TunnelRun? {
         tunnelRuns[id]
     }
@@ -317,6 +325,32 @@ final class SessionStore {
 
     // MARK: - Terminal
 
+    /// Starts an ended terminal tab's session again, in the same tab and below its old output.
+    func reconnectTerminal(tabID id: UUID, item: Item, in document: MeiDocument) throws {
+        guard let index = tabs.firstIndex(where: { $0.id == id }), tabs[index].kind == .terminal, !tabs[index].isRunning,
+              let view = terminals[id] as? SessionTerminalView else { return }
+        let command = SecretServer.shared.prepare(
+            try TerminalCommandBuilder.build(item: item, in: document, options: launchOptions), in: document)
+        view.onReconnect = nil
+        view.feed(text: "\r\n[MeiConnect] Reconnecting…\r\n\r\n")
+        tabs[index].isRunning = true
+        tabs[index].title = item.name
+        activeTabID = id
+        start(command, in: view)
+    }
+
+    private func start(_ command: TerminalCommand, in view: LocalProcessTerminalView) {
+        var env = command.processEnvironment(base: ProcessInfo.processInfo.environment)
+        env["TERM"] = "xterm-256color"
+        let envList = env.map { "\($0.key)=\($0.value)" }
+        // `/usr/bin/env` finds `ssh` through PATH when Settings has only its name.
+        view.startProcess(executable: "/usr/bin/env", args: [command.executable] + command.arguments,
+                          environment: envList, execName: nil)
+    }
+
+    /// Called with a tab's id when Return is pressed in its ended terminal.
+    @ObservationIgnored var onReconnectRequest: ((UUID) -> Void)?
+
     private func openTerminal(_ command: TerminalCommand, item: Item) {
         var tab = SessionTab(title: item.name, type: .ssh, kind: .terminal)
         tab.itemID = item.id
@@ -332,13 +366,7 @@ final class SessionStore {
         terminals[tab.id] = view
         delegates[tab.id] = delegate
         addTab(tab)
-
-        var env = command.processEnvironment(base: ProcessInfo.processInfo.environment)
-        env["TERM"] = "xterm-256color"
-        let envList = env.map { "\($0.key)=\($0.value)" }
-        // `/usr/bin/env` finds `ssh` through PATH when Settings has only its name.
-        view.startProcess(executable: "/usr/bin/env", args: [command.executable] + command.arguments,
-                          environment: envList, execName: nil)
+        start(command, in: view)
     }
 
     /// SwiftTerm reports the raw `waitpid` status; turn it into an exit code or signal.
@@ -362,7 +390,8 @@ final class SessionStore {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[index].isRunning = false
         if let view = terminals[id] {
-            view.feed(text: "\r\n[MeiConnect] " + Self.describeExit(exitCode) + "\r\n")
+            view.feed(text: "\r\n[MeiConnect] " + Self.describeExit(exitCode) + " Press Return to reconnect.\r\n")
+            (view as? SessionTerminalView)?.onReconnect = { [weak self] in self?.onReconnectRequest?(id) }
         }
     }
 }

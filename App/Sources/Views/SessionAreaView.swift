@@ -65,7 +65,9 @@ struct SessionAreaView: View {
             if let run = model.sessions.tunnelRun(for: tab.id) {
                 TunnelSessionView(run: run,
                                   onStart: { model.connectItem(id: tab.itemID) },
-                                  onClose: { model.closeTab(tab.id) })
+                                  onClose: { model.closeTab(tab.id) },
+                                  onAdd: { forward in model.changeForwards(tabID: tab.id) { $0.append(forward) } },
+                                  onRemove: { ids in model.changeForwards(tabID: tab.id) { $0.removeAll { ids.contains($0.id) } } })
             }
         }
     }
@@ -76,6 +78,10 @@ struct TunnelSessionView: View {
     let run: TunnelRun
     let onStart: () -> Void
     let onClose: () -> Void
+    let onAdd: (PortForward) -> Void
+    let onRemove: (Set<String>) -> Void
+    @State private var selection = Set<String>()
+    @State private var adding = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -94,7 +100,7 @@ struct TunnelSessionView: View {
                 }
                 Button("Close") { onClose() }
             }
-            Table(run.forwards) {
+            Table(run.forwards, selection: $selection) {
                 TableColumn("Location") { forward in
                     Text(locationName(forward.location))
                 }
@@ -118,6 +124,23 @@ struct TunnelSessionView: View {
                 }
             }
             .frame(minHeight: 120, maxHeight: 320)
+            HStack(spacing: 0) {
+                Button { adding = true } label: { Image(systemName: "plus").frame(width: 22, height: 18) }
+                    .help("Add a port. The tunnel reconnects with it.")
+                Button { remove() } label: { Image(systemName: "minus").frame(width: 22, height: 18) }
+                    .disabled(selection.isEmpty)
+                    .help("Remove the selected ports. The tunnel reconnects without them.")
+                Text("Changes are saved in the connection and the tunnel reconnects.")
+                    .font(.caption).foregroundStyle(.secondary).padding(.leading, 10)
+            }
+            .buttonStyle(.borderless)
+            .padding(.top, -6)
+            .sheet(isPresented: $adding) {
+                AddForwardSheet(taken: Set(run.forwards.filter { $0.location != .remote }.map(\.sourcePort))) { forward in
+                    adding = false
+                    if let forward { onAdd(forward) }
+                }
+            }
             Text("Output").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             ScrollView {
                 Text(run.log.isEmpty ? "No messages." : run.log)
@@ -131,6 +154,21 @@ struct TunnelSessionView: View {
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func remove() {
+        let chosen = run.forwards.filter { selection.contains($0.id) }
+        guard !chosen.isEmpty else { return }
+        if chosen.count > 1 {
+            let alert = NSAlert()
+            alert.messageText = "Remove \(chosen.count) ports?"
+            alert.informativeText = "They are removed from the connection, and the tunnel reconnects."
+            alert.addButton(withTitle: "Remove")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        selection = []
+        onRemove(Set(chosen.map(\.id)))
     }
 
     private var statusText: String {
@@ -147,6 +185,76 @@ struct TunnelSessionView: View {
         case .remote: return "Remote"
         case .dynamic: return "SOCKS"
         }
+    }
+}
+
+/// Asks for one more port of a tunnel. A line like `45001:10.0.0.5:3389 # web` or `-L …` can also be pasted.
+private struct AddForwardSheet: View {
+    let taken: Set<Int>
+    let done: (PortForward?) -> Void
+    @State private var location = ForwardLocation.local
+    @State private var port = ""
+    @State private var destination = ""
+    @State private var description = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Add Port").font(.headline)
+            Form {
+                Picker("Location", selection: $location) {
+                    Text("Local").tag(ForwardLocation.local)
+                    Text("Remote").tag(ForwardLocation.remote)
+                    Text("SOCKS").tag(ForwardLocation.dynamic)
+                }
+                TextField("Source port", text: $port, prompt: Text("48080 or paste a line"))
+                    .onChange(of: port) { _, text in pasted(text) }
+                if location != .dynamic {
+                    TextField("Destination", text: $destination, prompt: Text("host:port"))
+                }
+                TextField("Description", text: $description, prompt: Text("Optional"))
+            }
+            if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("Cancel") { done(nil) }.keyboardShortcut(.cancelAction)
+                Button("Add and Reconnect") { done(forward) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(forward == nil)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
+
+    /// A pasted forward line fills in all fields.
+    private func pasted(_ text: String) {
+        guard text.contains(":") || text.contains(" "), let parsed = PortForward.parse(text).forwards.first else { return }
+        location = parsed.location
+        port = String(parsed.sourcePort)
+        destination = parsed.destination ?? ""
+        if let text = parsed.description { description = text }
+    }
+
+    private var portNumber: Int? { Int(port.trimmingCharacters(in: .whitespaces)).flatMap { (1...65535).contains($0) ? $0 : nil } }
+
+    private var problem: String? {
+        if !port.isEmpty, portNumber == nil { return "The source port is a number from 1 to 65535." }
+        if let number = portNumber, location != .remote, taken.contains(number) { return "This tunnel already uses local port \(number)." }
+        let target = destination.trimmingCharacters(in: .whitespaces)
+        if location != .dynamic, !target.isEmpty {
+            let parts = target.split(separator: ":")
+            if parts.count < 2 || Int(parts.last!) == nil { return "The destination is host:port, such as 10.0.0.5:80." }
+        }
+        return nil
+    }
+
+    private var forward: PortForward? {
+        guard problem == nil, let number = portNumber else { return nil }
+        let target = destination.trimmingCharacters(in: .whitespaces)
+        if location != .dynamic, target.isEmpty { return nil }
+        let text = description.trimmingCharacters(in: .whitespaces)
+        return PortForward(location: location, sourcePort: number, destination: location == .dynamic ? nil : target,
+                           description: text.isEmpty ? nil : text)
     }
 }
 

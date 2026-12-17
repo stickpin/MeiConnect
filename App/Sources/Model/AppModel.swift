@@ -180,6 +180,7 @@ final class AppModel {
         appearance = AppearanceSetting(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         expandedFolders = Set(defaults.stringArray(forKey: Self.expandedFoldersKey) ?? [])
         restoreDocuments()
+        sessions.onReconnectRequest = { [weak self] in self?.reconnect(tabID: $0) }
         installCloseTabShortcut()
         AppDelegate.openConnectionCount = { [sessions] in sessions.openConnectionCount }
         AppDelegate.settleChanges = { [weak self] in self?.settleAllChanges() ?? true }

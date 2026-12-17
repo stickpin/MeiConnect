@@ -74,9 +74,16 @@ final class SessionTerminalView: LocalProcessTerminalView {
         return view.prepare(event) ? event : nil
     }
 
+    /// Set while the session has ended: Return starts it again.
+    var onReconnect: (() -> Void)?
+
     /// Sets Meta for this key; returns false when the key was handled here.
     private func prepare(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if let onReconnect, flags.isEmpty, event.keyCode == 36 || event.keyCode == 76 {
+            onReconnect()
+            return false
+        }
         guard flags.contains(.option), !flags.contains(.command) else { return true }
         // Device bits of the left and right Option keys.
         let isLeft = event.modifierFlags.rawValue & 0x20 != 0
