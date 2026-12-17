@@ -53,6 +53,17 @@ final class FileTransfer: Identifiable {
     private(set) var finished: Date?
     /// Bytes in all, once known.
     var total: Int64 = 0
+    /// Items inside a folder that could not be copied; the others still are.
+    var problems: [Problem] = []
+    /// Files copied, for the summary of a folder.
+    var copiedFiles = 0
+
+    struct Problem: Identifiable {
+        let id = UUID()
+        /// Where it should have gone.
+        let path: String
+        let message: String
+    }
     /// Shared with the copying code, which runs off the main thread.
     @ObservationIgnored let progress = TransferProgress()
 
@@ -392,6 +403,22 @@ final class FileSession {
         }
     }
 
+    private static func problemSummary(_ transfer: FileTransfer) -> String {
+        let failed = transfer.problems.count
+        return "\(transfer.copiedFiles) copied, \(failed) failed"
+    }
+
+    /// Copies one item inside a folder: a failure is noted with its path, and the rest go on.
+    private func tolerant(_ path: String, transfer: FileTransfer, _ work: () async throws -> Void) async throws {
+        do {
+            try await work()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            transfer.problems.append(.init(path: path, message: error.localizedDescription))
+        }
+    }
+
     func clearFinishedTransfers() {
         transfers.removeAll(where: \.isFinished)
     }
@@ -423,7 +450,9 @@ final class FileSession {
             transfer.state = .running
             do {
                 try await work(self, client)
-                if transfer.state == .running { transfer.state = .done }
+                if transfer.state == .running {
+                    transfer.state = transfer.problems.isEmpty ? .done : .failed(Self.problemSummary(transfer))
+                }
                 finished?(nil)
             } catch is CancellationError {
                 transfer.state = .cancelled
@@ -454,7 +483,9 @@ final class FileSession {
             let children = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])
             for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 if transfer.progress.isCancelled { throw CancellationError() }
-                try await upload(child, into: target, client: client, transfer: transfer, batch: batch)
+                try await tolerant(SFTPClient.join(target, child.lastPathComponent), transfer: transfer) {
+                    try await upload(child, into: target, client: client, transfer: transfer, batch: batch)
+                }
             }
             return
         }
@@ -475,6 +506,7 @@ final class FileSession {
         do {
             try await client.upload(url, to: target, permissions: mode, progress: { progress.add($0) },
                                     isCancelled: { progress.isCancelled })
+            transfer.copiedFiles += 1
         } catch {
             // A half-copied new file is useless; a replaced one is gone either way.
             if existing == nil { try? await client.removeFile(target) }
@@ -499,7 +531,9 @@ final class FileSession {
             try files.createDirectory(at: target, withIntermediateDirectories: true)
             for child in try await client.list(entry.path).sorted(by: { $0.name < $1.name }) {
                 if transfer.progress.isCancelled { throw CancellationError() }
-                try await download(child, into: target, client: client, transfer: transfer, batch: batch)
+                try await tolerant(child.path, transfer: transfer) {
+                    try await download(child, into: target, client: client, transfer: transfer, batch: batch)
+                }
             }
             return
         }
@@ -529,6 +563,7 @@ final class FileSession {
             if let date = entry.modified {
                 try? files.setAttributes([.modificationDate: date], ofItemAtPath: target.path)
             }
+            transfer.copiedFiles += 1
         } catch {
             try? files.removeItem(at: part)
             throw error

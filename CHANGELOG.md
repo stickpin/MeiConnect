@@ -2,6 +2,10 @@
 
 Each section is also the release note that the app shows for an update.
 
+## Unreleased
+
+- Files: when copying a folder, an item that fails (for example "Permission denied") no longer stops the rest. The row then says how many were copied and how many failed, and Show lists each failed path with its reason.
+
 ## 1.3.4
 
 - Files: the transfer list shows when each copy started and finished, to the second, and how long it took.

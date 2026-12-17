@@ -377,6 +377,11 @@ private struct TransferRow: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                 }
             }
+            if transfer.isFinished, !transfer.problems.isEmpty {
+                Button("Show") { showProblems() }
+                    .controlSize(.small)
+                    .help("Which items could not be copied, and why")
+            }
             if !transfer.isFinished {
                 Button { transfer.cancel() } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.borderless)
@@ -397,6 +402,31 @@ private struct TransferRow: View {
         case .skipped: return "Skipped \(finishedAt)"
         case .cancelled: return "Stopped \(finishedAt)"
         case .failed(let message): return "\(message) (\(finishedAt))"
+        }
+    }
+
+    /// Lists what could not be copied: each path with the server's or the Mac's reason.
+    private func showProblems() {
+        let alert = NSAlert()
+        let count = transfer.problems.count
+        alert.messageText = count == 1 ? "1 item in “\(transfer.name)” could not be copied"
+                                       : "\(count) items in “\(transfer.name)” could not be copied"
+        alert.informativeText = "\(transfer.copiedFiles) other files were copied."
+        let lines = transfer.problems.map { "\($0.path)\n    \($0.message)" }.joined(separator: "\n")
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 200))
+        text.string = lines
+        text.isEditable = false
+        text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        let scroll = NSScrollView(frame: text.frame)
+        scroll.documentView = text
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Copy List")
+        if alert.runModal() == .alertSecondButtonReturn {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(lines, forType: .string)
         }
     }
 
