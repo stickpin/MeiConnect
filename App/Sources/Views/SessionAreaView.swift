@@ -193,6 +193,7 @@ private struct AddForwardSheet: View {
     let taken: Set<Int>
     let done: (PortForward?) -> Void
     @State private var location = ForwardLocation.local
+    @State private var ipProtocol = ForwardIPProtocol.auto
     @State private var port = ""
     @State private var destination = ""
     @State private var description = ""
@@ -205,6 +206,11 @@ private struct AddForwardSheet: View {
                     Text("Local").tag(ForwardLocation.local)
                     Text("Remote").tag(ForwardLocation.remote)
                     Text("SOCKS").tag(ForwardLocation.dynamic)
+                }
+                Picker("IP", selection: $ipProtocol) {
+                    Text("Auto").tag(ForwardIPProtocol.auto)
+                    Text("IPv4").tag(ForwardIPProtocol.ipv4)
+                    Text("IPv6").tag(ForwardIPProtocol.ipv6)
                 }
                 TextField("Source port", text: $port, prompt: Text("48080 or paste a line"))
                     .onChange(of: port) { _, text in pasted(text) }
@@ -230,6 +236,7 @@ private struct AddForwardSheet: View {
     private func pasted(_ text: String) {
         guard text.contains(":") || text.contains(" "), let parsed = PortForward.parse(text).forwards.first else { return }
         location = parsed.location
+        ipProtocol = parsed.ipProtocol
         port = String(parsed.sourcePort)
         destination = parsed.destination ?? ""
         if let text = parsed.description { description = text }
@@ -254,7 +261,7 @@ private struct AddForwardSheet: View {
         if location != .dynamic, target.isEmpty { return nil }
         let text = description.trimmingCharacters(in: .whitespaces)
         return PortForward(location: location, sourcePort: number, destination: location == .dynamic ? nil : target,
-                           description: text.isEmpty ? nil : text)
+                           ipProtocol: ipProtocol, description: text.isEmpty ? nil : text)
     }
 }
 
