@@ -2,7 +2,7 @@
 
 Each section is also the release note that the app shows for an update.
 
-## Unreleased
+## 1.3.6
 
 - Tunnels: + and − below the ports of an open tunnel. + asks for a port (or takes a pasted line such as `45001:10.0.0.5:3389 # web`), − removes the selected ones. The change is saved in the connection and the tunnel reconnects.
 - Reconnect: when a session has ended but its tab is still open, Reconnect in the tab's and the connection's right-click menu starts it again in the same tab. In an ended terminal, Return does the same.
