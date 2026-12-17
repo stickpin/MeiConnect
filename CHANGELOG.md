@@ -2,6 +2,11 @@
 
 Each section is also the release note that the app shows for an update.
 
+## Unreleased
+
+- Files: with two Files tabs open, a folder dropped into the tab on show could land on the other tab's server, in the folder that tab was showing. Tabs behind the one on show no longer take drops.
+- Files: the copy questions show the full path, and the server's bare "Failure" is explained.
+
 ## 1.3.6
 
 - Tunnels: + and − below the ports of an open tunnel. + asks for a port with its location and IP version (or takes a pasted line such as `45001:10.0.0.5:3389 # web`), − removes the selected ones. The change is saved in the connection and the tunnel reconnects.

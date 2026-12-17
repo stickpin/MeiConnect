@@ -3,6 +3,11 @@ import MeiConnectCore
 import class SwiftTerm.LocalProcessTerminalView
 import SwiftUI
 
+extension EnvironmentValues {
+    /// False in the tabs that are kept running behind the one on show.
+    @Entry var isActiveTab = true
+}
+
 struct SessionAreaView: View {
     @Environment(AppModel.self) private var model
 
@@ -23,6 +28,7 @@ struct SessionAreaView: View {
                     content(for: tab)
                         .opacity(tab.id == sessions.activeTabID ? 1 : 0)
                         .allowsHitTesting(tab.id == sessions.activeTabID)
+                        .environment(\.isActiveTab, tab.id == sessions.activeTabID)
                 }
             }
         }

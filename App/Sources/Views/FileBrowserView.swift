@@ -519,6 +519,9 @@ struct FileTable: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.update(self)
+        // A tab behind the one on show is only transparent; AppKit would still drop files into its
+        // list, and so onto another server. Hidden, it takes no drops, clicks or keys.
+        scroll.isHidden = !context.environment.isActiveTab
     }
 }
 
