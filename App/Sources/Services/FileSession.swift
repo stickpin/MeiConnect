@@ -442,7 +442,11 @@ final class FileSession {
         let name = (path as NSString).lastPathComponent
         let folder = (path as NSString).deletingLastPathComponent
         alert.messageText = "“\(name)” could not be copied"
-        alert.informativeText = "\(message)\n\n\(isUpload ? "On the server" : "On this Mac"): \(folder)"
+        // sftp-server answers "Failure" for anything it has no code for, such as a program that is running.
+        let reason = message.trimmingCharacters(in: CharacterSet(charactersIn: ". ")) == "Failure"
+            ? "The server refused without saying why (“Failure”). Often the file is in use by a running program, or you may not change it."
+            : message
+        alert.informativeText = "\(reason)\n\n\(isUpload ? "On the server" : "On this Mac"): \(path)\nCopying into: \(folder)"
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Skip")
         alert.addButton(withTitle: "Try Again")
@@ -646,7 +650,7 @@ final class FileSession {
         if let a = there.modified, let b = incoming.modified, a != b {
             if a > b { thereText += "  (newer)" } else { incomingText += "  (newer)" }
         }
-        alert.informativeText = "Do you want to replace it?\n\n\(isUpload ? "On the server" : "On this Mac"): \(thereText)\nCopying: \(incomingText)"
+        alert.informativeText = "Do you want to replace it?\n\n\(SFTPClient.join(folder, name))\n\n\(isUpload ? "On the server" : "On this Mac"): \(thereText)\nCopying: \(incomingText)"
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Replace")
         alert.addButton(withTitle: "Keep Both")
