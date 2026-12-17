@@ -4,7 +4,7 @@ Each section is also the release note that the app shows for an update.
 
 ## Unreleased
 
-- Files: when copying a folder, an item that fails (for example "Permission denied") no longer stops the rest. The row then says how many were copied and how many failed, and Show lists each failed path with its reason.
+- Files: when an item in a folder can't be copied (for example "Permission denied"), MeiConnect names it and asks: Skip, Try Again or Stop Copying, with "Skip all further errors in this copy". The rest of the folder goes on. At the end the row says how many were copied and how many failed, and Show lists each failed path with its reason.
 
 ## 1.3.4
 

@@ -408,14 +408,60 @@ final class FileSession {
         return "\(transfer.copiedFiles) copied, \(failed) failed"
     }
 
-    /// Copies one item inside a folder: a failure is noted with its path, and the rest go on.
-    private func tolerant(_ path: String, transfer: FileTransfer, _ work: () async throws -> Void) async throws {
-        do {
-            try await work()
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            transfer.problems.append(.init(path: path, message: error.localizedDescription))
+    /// Copies one item inside a folder. When it fails, asks whether to try again, skip it or stop;
+    /// a skipped item is noted with its path for the list at the end.
+    private func tolerant(_ path: String, transfer: FileTransfer, batch: Batch, _ work: () async throws -> Void) async throws {
+        while true {
+            do {
+                return try await work()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let message = error.localizedDescription
+                if batch.isStopped { throw CancellationError() }
+                if !batch.skipsErrors {
+                    let (answer, skipAll) = await askError(path: path, message: message, isUpload: transfer.direction == .upload)
+                    if answer == .retry { continue }
+                    if answer == .stop {
+                        transfer.problems.append(.init(path: path, message: message))
+                        batch.isStopped = true
+                        throw CancellationError()
+                    }
+                    if skipAll { batch.skipsErrors = true }
+                }
+                transfer.problems.append(.init(path: path, message: message))
+                return
+            }
+        }
+    }
+
+    private enum ErrorAnswer { case retry, skip, stop }
+
+    private func askError(path: String, message: String, isUpload: Bool) async -> (ErrorAnswer, Bool) {
+        let alert = NSAlert()
+        let name = (path as NSString).lastPathComponent
+        let folder = (path as NSString).deletingLastPathComponent
+        alert.messageText = "“\(name)” could not be copied"
+        alert.informativeText = "\(message)\n\n\(isUpload ? "On the server" : "On this Mac"): \(folder)"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Skip")
+        alert.addButton(withTitle: "Try Again")
+        alert.addButton(withTitle: "Stop Copying")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Skip all further errors in this copy"
+        alert.suppressionButton?.state = .off
+        let response: NSApplication.ModalResponse
+        if let window, window.attachedSheet == nil {
+            response = await withCheckedContinuation { continuation in
+                alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
+            }
+        } else {
+            response = alert.runModal()
+        }
+        switch response {
+        case .alertFirstButtonReturn: return (.skip, alert.suppressionButton?.state == .on)
+        case .alertSecondButtonReturn: return (.retry, false)
+        default: return (.stop, false)
         }
     }
 
@@ -429,6 +475,8 @@ final class FileSession {
         let mayHaveMore: Bool
         var standing: ConflictChoice?
         var isStopped = false
+        /// "Skip all further errors" was chosen.
+        var skipsErrors = false
 
         init(mayHaveMore: Bool) { self.mayHaveMore = mayHaveMore }
     }
@@ -483,7 +531,7 @@ final class FileSession {
             let children = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])
             for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 if transfer.progress.isCancelled { throw CancellationError() }
-                try await tolerant(SFTPClient.join(target, child.lastPathComponent), transfer: transfer) {
+                try await tolerant(SFTPClient.join(target, child.lastPathComponent), transfer: transfer, batch: batch) {
                     try await upload(child, into: target, client: client, transfer: transfer, batch: batch)
                 }
             }
@@ -531,7 +579,7 @@ final class FileSession {
             try files.createDirectory(at: target, withIntermediateDirectories: true)
             for child in try await client.list(entry.path).sorted(by: { $0.name < $1.name }) {
                 if transfer.progress.isCancelled { throw CancellationError() }
-                try await tolerant(child.path, transfer: transfer) {
+                try await tolerant(child.path, transfer: transfer, batch: batch) {
                     try await download(child, into: target, client: client, transfer: transfer, batch: batch)
                 }
             }
