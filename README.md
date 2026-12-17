@@ -297,7 +297,7 @@ While a Remote Desktop session has the keyboard, the keys listed under
 | General | Updates, and the questions before closing a tab, quitting or deleting |
 | Appearance | Light, dark or like macOS; the navigation panel and its delay |
 | Connection Files | Auto-save; the open files with their location and password |
-| Terminal | Font and size, with a preview |
+| Terminal | Font and size, with a preview; whether Option is the Meta key (off by default, so ⌥ types characters like @) |
 | Files | Folders on top when sorting by name |
 | Remote Desktop | Clipboard and Retina resolution |
 | SSH | Which `ssh` program to use |
