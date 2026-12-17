@@ -2,7 +2,7 @@
 
 Each section is also the release note that the app shows for an update.
 
-## Unreleased
+## 1.3.7
 
 - Files: with two Files tabs open, a folder dropped into the tab on show could land on the other tab's server, in the folder that tab was showing. Tabs behind the one on show no longer take drops.
 - Files: the copy questions show the full path, and the server's bare "Failure" is explained.
