@@ -2,7 +2,7 @@
 
 Each section is also the release note that the app shows for an update.
 
-## Unreleased
+## 1.3.4
 
 - Files: the transfer list shows when each copy started and finished, to the second, and how long it took.
 
