@@ -64,6 +64,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return settleChanges()
     }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        AppIcon.apply()
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         Self.openFiles(urls.filter(\.isFileURL))
     }

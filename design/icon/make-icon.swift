@@ -1,17 +1,21 @@
-// Renders the MeiConnect app icon into the asset catalog.
-// Usage, from the repo root: swift design/icon/make-icon.swift [output.appiconset]
+// Renders the MeiConnect app icons into the asset catalog.
+// Usage, from the repo root: swift design/icon/make-icon.swift [Assets.xcassets]
 //
-// Mei icon language: icon-base.png is the tile MeiRadio and MeiSound share (background and
-// "MEI" text). This draws MeiConnect's symbol, a prompt in a tunnel, onto it in the same
-// box, stroke width and blue-to-red gradient.
+// Mei icon language: tile-dark.png and tile-light.png are the tiles MeiSound's dark and light
+// icons use (same shape, edge and gradient, without "MEI"). This draws MeiConnect's symbol, a
+// prompt in a tunnel, onto each in the blue-to-red gradient, large like MeiSound's speaker.
+// The dark icon is the app icon (AppIcon); the light one is AppIconLight, which the app shows
+// in the Dock when Settings > General > App icon asks for it.
 import AppKit
 
 let args = CommandLine.arguments
-let out = URL(fileURLWithPath: args.count > 1 ? args[1] : "App/Resources/Assets.xcassets/AppIcon.appiconset")
+let assets = URL(fileURLWithPath: args.count > 1 ? args[1] : "App/Resources/Assets.xcassets")
 let here = URL(fileURLWithPath: args[0]).deletingLastPathComponent()
-guard let base = NSImage(contentsOf: here.appendingPathComponent("icon-base.png")) else {
-    fatalError("icon-base.png not found next to make-icon.swift")
+func tile(_ name: String) -> NSImage {
+    guard let image = NSImage(contentsOf: here.appendingPathComponent(name)) else { fatalError("\(name) not found next to make-icon.swift") }
+    return image
 }
+let darkTile = tile("tile-dark.png"), lightTile = tile("tile-light.png")
 
 func srgb(_ hex: UInt32) -> NSColor {
     NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
@@ -28,7 +32,8 @@ func line(_ points: [CGPoint], _ width: CGFloat) -> CGPath {
     return stroked(path, width)
 }
 
-/// The symbol in the 1024 px tile (y up), inside the box x 258…765, y 325…744.
+/// The symbol laid out in the 1024 px tile (y up), in the box x 258…765, y 325…744; `grow` then
+/// scales it up around the tile's centre.
 /// Up to 32 px, the prompt is larger and heavier so it stays readable.
 func symbol(small: Bool) -> CGPath {
     let arch = CGMutablePath()
@@ -47,7 +52,10 @@ func symbol(small: Bool) -> CGPath {
         .union(line([CGPoint(x: 540, y: 372), CGPoint(x: 622, y: 372)], 46))
 }
 
-func render(_ px: Int) -> Data {
+let grow: CGFloat = 1.2
+let place = CGAffineTransform(translationX: 512, y: 512).scaledBy(x: grow, y: grow).translatedBy(x: -511.5, y: -534.5)
+
+func render(_ px: Int, light: Bool) -> Data {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -58,25 +66,40 @@ func render(_ px: Int) -> Data {
     NSGraphicsContext.current = context
     context.imageInterpolation = .high
     context.cgContext.scaleBy(x: CGFloat(px) / 1024, y: CGFloat(px) / 1024)
-    base.draw(in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-    NSBezierPath(cgPath: symbol(small: px <= 32)).addClip()
+    (light ? lightTile : darkTile).draw(in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
+    var t = place
+    NSBezierPath(cgPath: symbol(small: px <= 32).copy(using: &t)!).addClip()
     NSGradient(colorsAndLocations: (srgb(0x5794F7), 0), (srgb(0xAF75B0), 0.5), (srgb(0xF9585F), 1))!
-        .draw(from: NSPoint(x: 284, y: 0), to: NSPoint(x: 740, y: 0),
+        .draw(from: NSPoint(x: 284, y: 0).applying(place), to: NSPoint(x: 740, y: 0).applying(place),
               options: [.drawsBeforeStartingLocation, .drawsAfterEndingLocation])
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!
 }
 
-try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+func writeContents(_ images: [[String: String]], to folder: URL) throws {
+    let contents: [String: Any] = ["images": images, "info": ["author": "xcode", "version": 1]]
+    try JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys])
+        .write(to: folder.appendingPathComponent("Contents.json"))
+}
+
+// The app icon: the dark version, at every size.
+let appIcon = assets.appendingPathComponent("AppIcon.appiconset")
+try FileManager.default.createDirectory(at: appIcon, withIntermediateDirectories: true)
 var images: [[String: String]] = []
 for size in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {
         let name = "icon_\(size)x\(size)\(scale == 2 ? "@2x" : "").png"
-        try render(size * scale).write(to: out.appendingPathComponent(name))
+        try render(size * scale, light: false).write(to: appIcon.appendingPathComponent(name))
         images.append(["idiom": "mac", "size": "\(size)x\(size)", "scale": "\(scale)x", "filename": name])
     }
 }
-let contents: [String: Any] = ["images": images, "info": ["author": "xcode", "version": 1]]
-try JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys])
-    .write(to: out.appendingPathComponent("Contents.json"))
-print("Wrote \(out.path)")
+try writeContents(images, to: appIcon)
+
+// The light version, for the Dock.
+let lightIcon = assets.appendingPathComponent("AppIconLight.imageset")
+try FileManager.default.createDirectory(at: lightIcon, withIntermediateDirectories: true)
+try render(512, light: true).write(to: lightIcon.appendingPathComponent("light_512.png"))
+try render(1024, light: true).write(to: lightIcon.appendingPathComponent("light_1024.png"))
+try writeContents([["idiom": "universal", "scale": "1x", "filename": "light_512.png"],
+                   ["idiom": "universal", "scale": "2x", "filename": "light_1024.png"]], to: lightIcon)
+print("Wrote \(appIcon.path) and \(lightIcon.path)")
