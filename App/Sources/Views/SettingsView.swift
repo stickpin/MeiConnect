@@ -216,7 +216,7 @@ private struct AppearanceSettings: View {
                 ForEach(AppIconChoice.allCases) { Text($0.label).tag($0) }
             }
             .onChange(of: appIcon) { AppIcon.apply() }
-            Text("Automatic follows the light or dark appearance of your Mac. While MeiConnect is closed, macOS chooses the icon.")
+            Text("Automatic follows the light or dark appearance of your Mac. The Dock shows the chosen icon also while MeiConnect is closed; Finder shows the icon macOS chooses.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

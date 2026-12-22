@@ -9,6 +9,8 @@
 // - AppIconLight and AppIconDark in App/Resources/Assets.xcassets: the finished icons, for the
 //   "App icon" setting, which shows one of them in the Dock, the app switcher and About while
 //   MeiConnect runs.
+// - DockTile/Resources/AppIconLight.png and AppIconDark.png: the same, for the Dock tile plug-in
+//   that shows the chosen icon in the Dock while MeiConnect is closed.
 // - design/icon/icon-light.png and icon-dark.png: 256 px copies for the README.
 //
 // Mei icon language, as in MeiSound: no text, the symbol (a prompt in a tunnel) large and
@@ -20,6 +22,7 @@ let doc = root.appendingPathComponent("App/Resources/AppIcon.icon")
 let layers = doc.appendingPathComponent("Assets")
 let catalog = root.appendingPathComponent("App/Resources/Assets.xcassets")
 try FileManager.default.createDirectory(at: layers, withIntermediateDirectories: true)
+try FileManager.default.createDirectory(at: root.appendingPathComponent("DockTile/Resources"), withIntermediateDirectories: true)
 
 func srgb(_ hex: UInt32) -> NSColor {
     NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
@@ -144,5 +147,6 @@ for light in [true, false] {
     try JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys])
         .write(to: set.appendingPathComponent("Contents.json"))
     try finished(256, light: light, to: root.appendingPathComponent("design/icon/icon-\(name.lowercased()).png"))
+    try finished(512, light: light, to: root.appendingPathComponent("DockTile/Resources/AppIcon\(name).png"))
 }
 print("Wrote \(doc.path), the finished icons and the README pictures")

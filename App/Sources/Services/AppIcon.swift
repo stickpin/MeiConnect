@@ -1,8 +1,8 @@
 import AppKit
 
-/// Which icon MeiConnect shows in the Dock, the app switcher and About while it runs.
-/// While it is closed, macOS chooses between the light and dark icon (macOS 26 and later), by
-/// the icon style in System Settings > Appearance rather than by Light or Dark Mode.
+/// Which icon MeiConnect shows in the Dock, the app switcher and About. While it is closed, the
+/// Dock tile plug-in (DockTile/) shows the same one; Finder shows the light or dark icon macOS
+/// chooses by the icon style in System Settings > Appearance (macOS 26 and later).
 enum AppIconChoice: String, CaseIterable, Identifiable {
     case automatic, light, dark
     var id: String { rawValue }
@@ -40,6 +40,9 @@ enum AppIcon {
         // decides, and the bundle is never changed (that would break the code signature).
         NSApp.applicationIconImage = NSImage(named: light ? "AppIconLight" : "AppIconDark")
         AboutPanel.refresh()
+        // The Dock tile plug-in draws the closed app's Dock icon from the same setting.
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("app.meiconnect.MeiConnect.appIconChanged"), object: nil, deliverImmediately: true)
     }
 
     /// macOS's own mode, not MeiConnect's Theme setting: the Dock belongs to the system.

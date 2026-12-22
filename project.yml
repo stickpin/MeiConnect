@@ -36,6 +36,10 @@ targets:
     dependencies:
       - package: MeiConnectCore
       - package: SwiftTerm
+      - target: MeiConnectDockTile
+        embed: true
+        copy:
+          destination: plugins
     info:
       path: App/Info.plist
       properties:
@@ -44,6 +48,8 @@ targets:
         CFBundleShortVersionString: "1.3.8"
         CFBundleVersion: "14"
         LSMinimumSystemVersion: "14.0"
+        # Draws the chosen App icon in the Dock while MeiConnect is closed.
+        NSDockTilePlugIn: MeiConnectDockTile.docktileplugin
         NSHumanReadableCopyright: "Copyright © 2026 Jacob Berelman.\nAll rights reserved."
         LSApplicationCategoryType: public.app-category.developer-tools
         CFBundleDocumentTypes:
@@ -77,6 +83,29 @@ targets:
         HEADER_SEARCH_PATHS: [$(inherited), $(SRCROOT)/build/deps/freerdp/include/freerdp3, $(SRCROOT)/build/deps/freerdp/include/winpr3]
         LIBRARY_SEARCH_PATHS: [$(inherited), $(SRCROOT)/build/deps/freerdp/lib]
         OTHER_LDFLAGS: [$(inherited), -lMeiFreeRDP, -lz, -framework, Carbon, -framework, CoreAudio, -framework, AudioToolbox, -framework, AVFoundation, -framework, IOKit, -framework, VideoToolbox, -framework, CoreMedia, -framework, CoreVideo]
+  MeiConnectDockTile:
+    type: bundle
+    platform: macOS
+    sources:
+      - path: DockTile
+        excludes: [Info.plist]
+    info:
+      path: DockTile/Info.plist
+      properties:
+        CFBundleName: MeiConnectDockTile
+        NSPrincipalClass: MeiConnectDockTilePlugIn
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.meiconnect.MeiConnect.DockTile
+        PRODUCT_NAME: MeiConnectDockTile
+        WRAPPER_EXTENSION: docktileplugin
+        SWIFT_VERSION: "5.0"
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        GENERATE_INFOPLIST_FILE: NO
 schemes:
   MeiConnect:
     build:
