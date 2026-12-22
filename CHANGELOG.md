@@ -4,7 +4,7 @@ Each section is also the release note that the app shows for an update.
 
 ## 1.3.8
 
-- New icon, without "MEI" and with a larger symbol, in a dark and a light version. Settings > Appearance > App icon: Automatic (light in light mode, dark in dark mode), Light or Dark. It sets the icon in the Dock, the app switcher and About while MeiConnect runs. While it is closed, macOS chooses: on macOS 26 and later, Finder and the Dock show the light or dark icon by the icon style in System Settings > Appearance.
+- New icon, without "MEI" and with a larger symbol, in a dark and a light version. Settings > Appearance > App icon: Automatic (light in light mode, dark in dark mode), Light or Dark. The Dock shows the chosen icon also while MeiConnect is closed (if it is kept in the Dock; after the update, quit and open MeiConnect once). The app switcher and About show it too. Finder shows the light or dark icon macOS chooses by the icon style in System Settings > Appearance (macOS 26 and later).
 
 ## 1.3.7
 
