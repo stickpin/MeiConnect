@@ -37,6 +37,7 @@ enum AppIcon {
         }
         // nil puts back the app's own icon, the dark one.
         NSApp.applicationIconImage = light ? NSImage(named: "AppIconLight") : nil
+        AboutPanel.refresh()
     }
 
     /// macOS's own mode, not MeiConnect's Theme setting: the Dock belongs to the system.

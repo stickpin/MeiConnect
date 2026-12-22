@@ -2,9 +2,12 @@
 
 Each section is also the release note that the app shows for an update.
 
+## 1.3.8
+
+- New icon, without "MEI" and with a larger symbol, in a dark and a light version. Settings > Appearance > App icon: Automatic (light in light mode, dark in dark mode), Light or Dark. It changes the icon in the Dock and the app switcher; Finder shows the dark one. The About window shows the chosen icon too.
+
 ## 1.3.7
 
-- New icon, without "MEI" and with a larger symbol, in a dark and a light version. Settings > Appearance > App icon: Automatic (light in light mode, dark in dark mode), Light or Dark. It changes the icon in the Dock and the app switcher; Finder shows the dark one.
 - Files: with two Files tabs open, a folder dropped into the tab on show could land on the other tab's server, in the folder that tab was showing. Tabs behind the one on show no longer take drops.
 - Files: the copy questions show the full path, and the server's bare "Failure" is explained.
 

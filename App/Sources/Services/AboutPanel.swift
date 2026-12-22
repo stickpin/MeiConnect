@@ -29,9 +29,21 @@ enum AboutPanel {
     }
 
     static func show() {
+        present()
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Shows the icon the App icon setting chose (by default the panel takes the app's own,
+    /// dark one). Called again when the setting changes while the window is open.
+    static func refresh() {
+        if NSApp.windows.contains(where: { $0.isVisible && String(describing: type(of: $0)).contains("About") }) {
+            present()
+        }
+    }
+
+    private static func present() {
         // An empty build version hides the "(…)" after the version.
         NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: Updater.currentVersion, .version: "",
-                                                     .credits: credits()])
-        NSApp.activate(ignoringOtherApps: true)
+                                                     .credits: credits(), .applicationIcon: NSApp.applicationIconImage as Any])
     }
 }
