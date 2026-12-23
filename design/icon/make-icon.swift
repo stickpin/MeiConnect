@@ -2,8 +2,8 @@
 // Usage, from the repo root: swift design/icon/make-icon.swift
 //
 // Writes:
-// - App/Resources/AppIcon.icon: an Icon Composer document with a light and a dark background and
-//   the symbol on top. macOS draws it in the "Icon & widget style" of System Settings >
+// - App/Resources/AppIcon.icon: an Icon Composer document with a light and a dark background fill
+//   and the symbol as a vector layer on top (as in MeiRadio). macOS draws it in the "Icon & widget style" of System Settings >
 //   Appearance (Default is the light one; also Dark, Clear and Tinted) in Finder, the Dock and
 //   everywhere else; the build compiles it with actool, which also makes AppIcon.icns (light)
 //   for older macOS.
@@ -82,23 +82,76 @@ func gradient(_ top: UInt32, _ bottom: UInt32) -> NSGradient {
     NSGradient(colors: [srgb(top), srgb(bottom)], atLocations: [0, 1], colorSpace: .sRGB)!
 }
 
-// Icon Composer layers (MeiSound's backgrounds, top → bottom), as in MeiMemo.
-try png(1024, to: layers.appendingPathComponent("bg-light.png")) { gradient(0xFBFBFC, 0xE4E4E9).draw(in: full, angle: -90) }
-try png(1024, to: layers.appendingPathComponent("bg-dark.png")) { gradient(0x383942, 0x1B1B21).draw(in: full, angle: -90) }
-try png(1024, to: layers.appendingPathComponent("symbol.png")) { drawSymbol(in: full) }
+// Icon Composer document, structured like MeiRadio's: the background is a fill of the group
+// (MeiSound's light and dark gradients), the symbol a vector layer on top. With the symbol as
+// its own layer and a plain fill below, macOS can also make the Clear and Tinted styles from it.
+for old in ["bg-light.png", "bg-dark.png", "symbol.png"] {
+    try? FileManager.default.removeItem(at: layers.appendingPathComponent(old))
+}
+
+/// The symbol as SVG path data in the layer's space (1024 × 1024, y down).
+func svgPath() -> String {
+    let s: CGFloat = 1024.0 / 824.0
+    var fit = CGAffineTransform(a: s, b: 0, c: 0, d: -s, tx: -100 * s, ty: 1024 + 100 * s)
+    let path = symbol().copy(using: &fit)!
+    func n(_ v: CGFloat) -> String { String(format: "%.2f", v) }
+    func pt(_ p: CGPoint) -> String { "\(n(p.x)) \(n(p.y))" }
+    var d = ""
+    path.applyWithBlock { element in
+        let e = element.pointee, p = e.points
+        switch e.type {
+        case .moveToPoint: d += "M\(pt(p[0]))"
+        case .addLineToPoint: d += "L\(pt(p[0]))"
+        case .addQuadCurveToPoint: d += "Q\(pt(p[0])) \(pt(p[1]))"
+        case .addCurveToPoint: d += "C\(pt(p[0])) \(pt(p[1])) \(pt(p[2]))"
+        case .closeSubpath: d += "Z"
+        @unknown default: break
+        }
+    }
+    return d
+}
+let box = { () -> CGRect in
+    let s: CGFloat = 1024.0 / 824.0
+    var fit = CGAffineTransform(a: s, b: 0, c: 0, d: -s, tx: -100 * s, ty: 1024 + 100 * s)
+    return symbol().copy(using: &fit)!.boundingBoxOfPath
+}()
+let svg = """
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="\(String(format: "%.2f", box.minX))" y1="0" x2="\(String(format: "%.2f", box.maxX))" y2="0"><stop offset="0" stop-color="#5794F7"/><stop offset="0.5" stop-color="#AF75B0"/><stop offset="1" stop-color="#F9585F"/></linearGradient></defs>
+<path fill="url(#g)" fill-rule="nonzero" d="\(svgPath())"/>
+</svg>
+
+"""
+try svg.write(to: layers.appendingPathComponent("symbol.svg"), atomically: true, encoding: .utf8)
+
 let json = """
 {
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [ "srgb:0.98431,0.98431,0.98824,1.00000", "srgb:0.89412,0.89412,0.91373,1.00000" ],
+        "orientation" : { "start" : { "x" : 0.5, "y" : 0 }, "stop" : { "x" : 0.5, "y" : 1 } }
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "linear-gradient" : [ "srgb:0.16863,0.16863,0.20000,1.00000", "srgb:0.07843,0.07843,0.09412,1.00000" ],
+        "orientation" : { "start" : { "x" : 0.5, "y" : 0 }, "stop" : { "x" : 0.5, "y" : 1 } }
+      }
+    }
+  ],
   "groups" : [
     {
       "layers" : [
-        { "glass" : false, "image-name" : "symbol.png", "name" : "symbol" },
         {
           "glass" : false,
-          "image-name-specializations" : [
-            { "value" : "bg-light.png" },
-            { "appearance" : "dark", "value" : "bg-dark.png" }
-          ],
-          "name" : "background"
+          "image-name" : "symbol.svg",
+          "name" : "symbol",
+          "fill-specializations" : [
+            { "value" : "automatic" },
+            { "appearance" : "tinted", "value" : { "solid" : "srgb:1.00000,1.00000,1.00000,1.00000" } }
+          ]
         }
       ],
       "shadow" : { "kind" : "neutral", "opacity" : 0.5 },

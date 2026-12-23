@@ -2,6 +2,10 @@
 
 Each section is also the release note that the app shows for an update.
 
+## Unreleased
+
+- The app icon also works in the Clear and Tinted icon styles, like MeiRadio's: the symbol is its own vector layer over a light or dark background.
+
 ## 1.3.9
 
 - The app icon follows "Icon & widget style" in System Settings > Appearance, everywhere and also while MeiConnect is closed: Default (the light icon), Dark, Clear or Tinted. Before macOS 26 it is the light icon. The App icon setting and the Dock plug-in from 1.3.8 are gone.
