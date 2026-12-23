@@ -3,14 +3,10 @@
 //
 // Writes:
 // - App/Resources/AppIcon.icon: an Icon Composer document with a light and a dark background and
-//   the symbol on top. While MeiConnect is closed, macOS picks the background to match Light or
-//   Dark Mode (Dock, Finder, Launchpad); the build compiles it with actool, which also makes
-//   AppIcon.icns for older macOS.
-// - AppIconLight and AppIconDark in App/Resources/Assets.xcassets: the finished icons, for the
-//   "App icon" setting, which shows one of them in the Dock, the app switcher and About while
-//   MeiConnect runs.
-// - DockTile/Resources/AppIconLight.png and AppIconDark.png: the same, for the Dock tile plug-in
-//   that shows the chosen icon in the Dock while MeiConnect is closed.
+//   the symbol on top. macOS draws it in the "Icon & widget style" of System Settings >
+//   Appearance (Default is the light one; also Dark, Clear and Tinted) in Finder, the Dock and
+//   everywhere else; the build compiles it with actool, which also makes AppIcon.icns (light)
+//   for older macOS.
 // - design/icon/icon-light.png and icon-dark.png: 256 px copies for the README.
 //
 // Mei icon language, as in MeiSound: no text, the symbol (a prompt in a tunnel) large and
@@ -20,9 +16,7 @@ import AppKit
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 let doc = root.appendingPathComponent("App/Resources/AppIcon.icon")
 let layers = doc.appendingPathComponent("Assets")
-let catalog = root.appendingPathComponent("App/Resources/Assets.xcassets")
 try FileManager.default.createDirectory(at: layers, withIntermediateDirectories: true)
-try FileManager.default.createDirectory(at: root.appendingPathComponent("DockTile/Resources"), withIntermediateDirectories: true)
 
 func srgb(_ hex: UInt32) -> NSColor {
     NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
@@ -135,18 +129,6 @@ func finished(_ px: Int, light: Bool, to url: URL) throws {
 }
 
 for light in [true, false] {
-    let name = light ? "Light" : "Dark"
-    let set = catalog.appendingPathComponent("AppIcon\(name).imageset")
-    try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
-    let small = "\(name.lowercased())_512.png", large = "\(name.lowercased())_1024.png"
-    try finished(512, light: light, to: set.appendingPathComponent(small))
-    try finished(1024, light: light, to: set.appendingPathComponent(large))
-    let contents: [String: Any] = ["images": [["idiom": "universal", "scale": "1x", "filename": small],
-                                              ["idiom": "universal", "scale": "2x", "filename": large]],
-                                   "info": ["author": "xcode", "version": 1]]
-    try JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys])
-        .write(to: set.appendingPathComponent("Contents.json"))
-    try finished(256, light: light, to: root.appendingPathComponent("design/icon/icon-\(name.lowercased()).png"))
-    try finished(512, light: light, to: root.appendingPathComponent("DockTile/Resources/AppIcon\(name).png"))
+    try finished(256, light: light, to: root.appendingPathComponent("design/icon/icon-\(light ? "light" : "dark").png"))
 }
-print("Wrote \(doc.path), the finished icons and the README pictures")
+print("Wrote \(doc.path) and the README pictures")

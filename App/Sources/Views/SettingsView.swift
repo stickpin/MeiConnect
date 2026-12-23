@@ -202,7 +202,6 @@ private struct GeneralSettings: View {
 private struct AppearanceSettings: View {
     @Environment(AppModel.self) private var model
     @AppStorage(PanelDelay.key) private var panelDelay = PanelDelay.short
-    @AppStorage(AppIconChoice.key) private var appIcon = AppIconChoice.automatic
 
     var body: some View {
         @Bindable var model = model
@@ -210,15 +209,6 @@ private struct AppearanceSettings: View {
             Picker("Theme", selection: $model.appearance) {
                 ForEach(AppearanceSetting.allCases) { Text($0.label).tag($0) }
             }
-        }
-        Section {
-            Picker("App icon", selection: $appIcon) {
-                ForEach(AppIconChoice.allCases) { Text($0.label).tag($0) }
-            }
-            .onChange(of: appIcon) { AppIcon.apply() }
-            Text("Automatic follows the light or dark appearance of your Mac. The Dock shows the chosen icon also while MeiConnect is closed; Finder shows the icon macOS chooses.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         Section("Navigation panel") {
             Picker("Panel", selection: $model.navigationMode) {

@@ -2,6 +2,10 @@
 
 Each section is also the release note that the app shows for an update.
 
+## 1.3.9
+
+- The app icon follows "Icon & widget style" in System Settings > Appearance, everywhere and also while MeiConnect is closed: Default (the light icon), Dark, Clear or Tinted. Before macOS 26 it is the light icon. The App icon setting and the Dock plug-in from 1.3.8 are gone.
+
 ## 1.3.8
 
 - New icon, without "MEI" and with a larger symbol, in a dark and a light version. Settings > Appearance > App icon: Automatic (light in light mode, dark in dark mode), Light or Dark. The Dock shows the chosen icon also while MeiConnect is closed (if it is kept in the Dock; after the update, quit and open MeiConnect once). The app switcher and About show it too. Finder shows the light or dark icon macOS chooses by the icon style in System Settings > Appearance (macOS 26 and later).
