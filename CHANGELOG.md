@@ -2,6 +2,10 @@
 
 Each section is also the release note that the app shows for an update.
 
+## 1.4.1
+
+- With more tabs than fit, the tab row scrolls: swipe sideways on the trackpad, or turn the mouse wheel. The tab you switch to, or open, slides into view.
+
 ## 1.4.0
 
 - The app icon also works in the Clear and Tinted icon styles, like MeiRadio's: the symbol is its own vector layer over a light or dark background.

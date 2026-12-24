@@ -280,12 +280,14 @@ struct TabStrip: View {
     var body: some View {
         let sessions = model.sessions
         HStack(spacing: 0) {
+            ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
                     ForEach(sessions.tabs) { tab in
                         TabButton(tab: tab, isActive: tab.id == sessions.activeTabID,
                                   onSelect: { dragging = nil; sessions.activeTabID = tab.id },
                                   onClose: { model.closeTab(tab.id) })
+                            .id(tab.id)
                             .overlay(RightClickMenu { model.tabMenu(tab) })
                             // Drag a tab along the row to put it somewhere else.
                             .onDrag {
@@ -297,9 +299,21 @@ struct TabStrip: View {
                     }
                 }
                 .frame(maxHeight: .infinity)
-                .background(GeometryReader { proxy in
-                    Color.clear.preference(key: TabsWidthKey.self, value: proxy.size.width)
+                .background(GeometryReader { geometry in
+                    Color.clear.preference(key: TabsWidthKey.self, value: geometry.size.width)
                 })
+                // Trackpad swipes and the mouse wheel, also up and down, move the row sideways.
+                .background(TabRowScrolling())
+            }
+            // The tab that becomes active, also a new one, slides into view.
+            .onChange(of: sessions.activeTabID) { _, id in
+                guard let id else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id) }
+            }
+            .onChange(of: sessions.tabs.count) { _, _ in
+                guard let id = sessions.activeTabID else { return }
+                DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id) } }
+            }
             }
             // Only as wide as the tabs, so that the rest of the row moves the window.
             .frame(maxWidth: tabsWidth > 0 ? tabsWidth : nil)
@@ -324,6 +338,55 @@ struct TabStrip: View {
         .frame(maxWidth: .infinity)
         .background(Color(nsColor: .underPageBackgroundColor))
     }
+}
+
+/// Scrolls the tab row with a trackpad swipe or the mouse wheel. A vertical swipe or a plain
+/// wheel moves it sideways too, as there is nothing to scroll up or down. Events elsewhere, and
+/// all events while the tabs fit, are left alone.
+private struct TabRowScrolling: NSViewRepresentable {
+    final class Watcher: NSView {
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self, self.scroll(with: event) else { return event }
+                return nil
+            }
+        }
+
+        private func scroll(with event: NSEvent) -> Bool {
+            guard event.window === window, let scrollView = enclosingScrollView,
+                  let document = scrollView.documentView else { return false }
+            let clip = scrollView.contentView
+            let overflow = document.frame.width - clip.bounds.width
+            guard overflow > 0.5 else { return false }
+            let point = scrollView.convert(event.locationInWindow, from: nil)
+            guard scrollView.bounds.contains(point) else { return false }
+            let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+            var delta = abs(dx) >= abs(dy) ? dx : dy
+            if !event.hasPreciseScrollingDeltas { delta *= 12 }
+            guard delta != 0 else { return true }
+            let x = min(max(clip.bounds.origin.x - delta, 0), overflow)
+            clip.setBoundsOrigin(NSPoint(x: x, y: clip.bounds.origin.y))
+            scrollView.reflectScrolledClipView(clip)
+            return true
+        }
+
+        override func removeFromSuperview() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            super.removeFromSuperview()
+        }
+    }
+
+    func makeNSView(context: Context) -> Watcher { Watcher() }
+    func updateNSView(_ view: Watcher, context: Context) {}
 }
 
 /// Moves the dragged tab to where the pointer is, while it moves.
