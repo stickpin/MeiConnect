@@ -317,6 +317,8 @@ struct TabStrip: View {
             }
             // Only as wide as the tabs, so that the rest of the row moves the window.
             .frame(maxWidth: tabsWidth > 0 ? tabsWidth : nil)
+            // The tabs get the free width first; the empty part beside them only what is left.
+            .layoutPriority(1)
             .onPreferenceChange(TabsWidthKey.self) { tabsWidth = $0 }
             WindowDragArea()
                 .frame(minWidth: 24, maxWidth: .infinity, maxHeight: .infinity)
